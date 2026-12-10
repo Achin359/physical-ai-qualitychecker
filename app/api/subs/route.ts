@@ -2,6 +2,7 @@ import { bad, body, json, route } from '@/lib/api';
 import { currentBuyerConfig } from '@/lib/model';
 import { one, q } from '@/lib/db';
 import { hostInfo, hostIsOn } from '@/lib/host';
+import { getAdapter } from '@/lib/pipeline/adapter';
 
 export const GET = route('viewer', async () => {
   const subs = await q<Record<string, unknown>>(`
@@ -25,7 +26,8 @@ export const POST = route('admin', async (req, user) => {
   const name = (b.name || '').trim().slice(0, 80);
   if (!name) return bad('Name the submission.');
   if (!b.sources?.length || !b.sources.every((s) => /^[A-Za-z0-9._-]{3,63}$/.test(s.bucket) && s.prefixes?.length)) return bad('Pick at least one folder.');
-  for (const s of b.sources) for (const p of s.prefixes) if (!(await one('select 1 from mock_folders where bucket = $1 and prefix = $2', [s.bucket, p]))) return bad(`No folder ${s.bucket}/${p}.`);
+  const adapter = await getAdapter();
+  for (const s of b.sources) for (const p of s.prefixes) if (!(await adapter.folderExists(s.bucket, p))) return bad(`No video folder ${s.bucket}/${p}.`);
   if (!(await hostIsOn())) return json({ state: 'host_off', error: 'The scoring host is off. Start it first.', host: await hostInfo() }, 409);
   let slug = slugify(name), i = 2;
   while (await one('select 1 from submissions where slug = $1', [slug])) slug = `${slugify(name)}-${i++}`;

@@ -1,7 +1,8 @@
 // Builds what the browser needs for a submission. Unlike the original's 44 MB report.json, the episode list is slim
 // (no long card fields, no descriptions) and long fields load per episode.
 import { one, q } from './db';
-import { clusterRule, diffCount, probableRepeats, rankAndStats, sameProb, type PipeEpisode } from './scoring/cluster';
+import { pairModel } from './pipeline/pairs';
+import { clusterRule, diffCount, probableRepeats, rankAndStats, type PipeEpisode } from './scoring/cluster';
 import { pRepeat } from './scoring/core';
 import type { BuyerConfig, RuleStats } from './scoring/types';
 
@@ -45,7 +46,7 @@ export async function comboFor(slug: string, mask: number, k: number) {
   const key = `${slug}|${v}|${mask}|${k}`;
   if (COMBO.has(key)) return COMBO.get(key);
   const pe = await pipeEpisodes(slug);
-  const scene = clusterRule(pe, k, mask), { rank, stats } = rankAndStats(pe, scene, k), pr = probableRepeats(pe, scene, k, mask);
+  const scene = clusterRule(pe, k, mask), { rank, stats } = rankAndStats(pe, scene, k), pr = probableRepeats(pe, scene, k, mask, await pairModel());
   const out = { mask, k, scene, rank, pr, stats };
   COMBO.set(key, out);
   if (COMBO.size > 50) COMBO.delete(COMBO.keys().next().value!);
@@ -57,7 +58,7 @@ export async function episodeDetail(slug: string, id: string) {
   const e = await one<Record<string, unknown> & { l2: string; things: number[] }>('select * from episodes where slug = $1 and id = $2', [slug, id]);
   if (!e) return null;
   const others = await q<{ id: string; dur: number; things: number[] }>('select id, dur, things from episodes where slug = $1 and l2 = $2 and id <> $3', [slug, e.l2, id]);
-  const me: PipeEpisode = { id, dur: e.dur as number, block: e.l2, things: e.things };
+  const me: PipeEpisode = { id, dur: e.dur as number, block: e.l2, things: e.things }, sameProb = await pairModel();
   const la = others
     .map((o) => ({ o, d: diffCount(me, { id: o.id, dur: o.dur, block: e.l2, things: o.things }) }))
     .sort((a, b) => a.d - b.d || (a.o.id < b.o.id ? -1 : 1)).slice(0, 8)
@@ -72,7 +73,7 @@ export async function nearScenes(slug: string, sceneId: number, k: number) {
   if (!mine.length) return [];
   const blocks = [...new Set(mine.map((m) => m.l2))];
   const others = await q<{ id: string; l2: string; things: number[]; dur: number; scene: number }>('select e.id, e.l2, e.things, e.dur, s.scene from episodes e join scenes s on s.slug = e.slug and s.episode_id = e.id and s.k = $3 where e.slug = $1 and e.l2 = any($2) and s.scene <> $4', [slug, blocks, k, sceneId]);
-  const best = new Map<number, [number, number[], string, string]>();
+  const best = new Map<number, [number, number[], string, string]>(), sameProb = await pairModel();
   for (const a of mine) for (const b of others) {
     if (a.l2 !== b.l2) continue;
     const same = sameProb({ id: a.id, dur: a.dur, block: a.l2, things: a.things }, { id: b.id, dur: b.dur, block: b.l2, things: b.things });

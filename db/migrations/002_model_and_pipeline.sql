@@ -26,3 +26,11 @@ create table if not exists pipeline_failures (
   slug text not null, id text not null, video_key text, error text not null, tries int not null default 1, at timestamptz not null default now(),
   primary key (slug, id)
 );
+
+-- what the real pipeline read from one video (probe, quality stats, the vision model's answer), saved as soon as it
+-- is done so a run that stops half way does not pay for the same video twice. Keyed by the object and its size.
+create table if not exists episode_raw (
+  bucket text not null, key text not null, size bigint not null default 0,
+  data jsonb not null, at timestamptz not null default now(),
+  primary key (bucket, key)
+);

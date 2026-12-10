@@ -3,7 +3,9 @@
 // (lib/scoring/cluster.ts) run over these descriptions, so every downstream number is computed, not faked.
 // Swap this file for a real adapter (S3 listing + keyframes + embeddings + a vision model) without touching the rest.
 import { createHash } from 'node:crypto';
+import { one, q } from '../db';
 import { hash01 } from '../scoring/cluster';
+import { STAGE, type PipelineAdapter, type PipelineEpisode, type Source, type VideoRef } from './types';
 
 export type FolderSpec = { bucket: string; prefix: string; videos: number; layout: string };
 
@@ -128,3 +130,50 @@ export function generateFolder(f: FolderSpec): MockEpisode[] {
 }
 
 export const estimateHours = (videos: number) => Math.round((videos * 14) / 60);
+
+// ---------- the mock as a pipeline adapter ----------
+// "Listing" generates every episode of the folders (it is free here); "processing" walks the stages with a short
+// delay so the progress bar has something to show, then hands back the episodes for the new ids.
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function folderEpisodes(sources: Source[]) {
+  const out: MockEpisode[] = [];
+  for (const s of sources)
+    for (const prefix of s.prefixes) {
+      const f = await one<FolderSpec>('select * from mock_folders where bucket = $1 and prefix = $2', [s.bucket, prefix]);
+      if (f) out.push(...generateFolder(f));
+    }
+  const seen = new Set<string>();
+  return out.filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
+}
+
+const toEpisode = ({ rec: _rec, ...e }: MockEpisode): PipelineEpisode => e;
+
+export const mockAdapter: PipelineAdapter & { delayMs?: number } = {
+  name: 'mock',
+  async listFolders(bucket) {
+    const rows = await q<{ prefix: string; videos: number; layout: string }>('select prefix, videos, layout from mock_folders where bucket = $1 order by prefix', [bucket]);
+    return rows.map((r) => ({ ...r, hours_est: estimateHours(r.videos) }));
+  },
+  async folderExists(bucket, prefix) {
+    return !!(await one('select 1 from mock_folders where bucket = $1 and prefix = $2', [bucket, prefix]));
+  },
+  async listVideos(sources) {
+    return (await folderEpisodes(sources)).map((e): VideoRef => {
+      const [bucket, ...rest] = e.source.split('/');
+      return { id: e.id, lead: e.lead, uuid: e.uuid, bucket, prefix: rest.join('/'), key: `${rest.join('/')}/lead_id_${e.lead}/episode_uuid_${e.uuid}/stereo.mp4`, dur_est: e.dur };
+    });
+  },
+  async process(refs, progress) {
+    const delay = this.delayMs ?? Number(process.env.STAGE_DELAY_MS ?? 600);
+    for (let i: number = STAGE.workers; i <= STAGE.label; i++) {
+      await progress.stage(i, i === STAGE.embed ? `${refs.length} of ${refs.length} episodes embedded` : `${refs.length} new episodes`);
+      if (delay) await sleep(delay);
+    }
+    const want = new Set(refs.map((r) => r.id));
+    const sources = new Map<string, Set<string>>();
+    for (const r of refs) sources.set(r.bucket, (sources.get(r.bucket) || new Set()).add(r.prefix));
+    const all = await folderEpisodes([...sources.entries()].map(([bucket, p]) => ({ bucket, prefixes: [...p] })));
+    return { episodes: all.filter((e) => want.has(e.id)).map(toEpisode), failed: [] };
+  },
+};

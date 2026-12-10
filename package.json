@@ -9,13 +9,18 @@
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
     "mock:upload": "tsx scripts/mock-upload.ts",
-    "test": "vitest run tests/scoring.test.ts",
+    "test": "vitest run tests/scoring.test.ts tests/pipeline.test.ts",
     "test:api": "vitest run tests/api.test.ts",
     "test:all": "vitest run",
     "typecheck": "tsc --noEmit",
-    "test:api:full": "bash scripts/test-api.sh"
+    "test:api:full": "bash scripts/test-api.sh",
+    "sample:bucket": "tsx scripts/sample-bucket.ts",
+    "stub:models": "tsx scripts/stub-models.ts",
+    "regroup": "tsx scripts/regroup.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
     "bcryptjs": "^3.0.3",
     "jose": "^6.2.18",
     "next": "^15.5.29",

@@ -17,6 +17,13 @@ async function main() {
     ['viewer@example.com', 'Viewer', 'viewer', 'viewer123'],
   ]) await q('insert into users (email, name, role, password_hash) values ($1,$2,$3,$4)', [email, name, role, await hashPassword(pw)]);
 
+  if (process.env.PIPELINE === 'real') {
+    // the demo submissions are mock data; with the real pipeline on, create submissions from your own bucket instead
+    console.log('seeded users only (PIPELINE=real): log in as admin@example.com / admin123 and create a submission from a bucket folder');
+    await closePool();
+    return;
+  }
+
   const folders = [
     ['awign-ots', 'batch-oct-21', Math.round(SIZE * 0.55)],
     ['awign-ots', 'batch-oct-28', Math.round(SIZE * 0.45)],

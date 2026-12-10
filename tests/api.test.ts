@@ -83,6 +83,38 @@ describe('report', () => {
   });
 });
 
+describe('buyer model', () => {
+  it('only an admin can change it; a new scored card re-fits the line for every submission and busts the report cache', async () => {
+    const before = (await call('/api/model', { as: 'viewer' })).data;
+    expect(before.line.a).toBeCloseTo(-15.4309, 3); expect(before.ground_truth).toHaveLength(6);
+    const card = { label: 'Batch 7', scored: '2026-12-01', client: 27.5, share: 0.52 };
+    expect((await call('/api/model', { as: 'ops', body: { card } })).status).toBe(403);
+    expect((await call('/api/model', { as: 'admin', body: { card: { ...card, share: 1.4 } } })).status).toBe(400);
+    const etag0 = (await call(`/api/subs/${SLUG}/report`, { as: 'viewer' })).headers.get('etag');
+    const r = await call('/api/model', { as: 'admin', body: { card } });
+    expect(r.status).toBe(200); expect(r.data.after.ground_truth).toHaveLength(7); expect(r.data.after.line.b).not.toBeCloseTo(before.line.b, 3);
+    for (const slug of [SLUG, 'october-batches']) {
+      const rep = await call(`/api/subs/${slug}/report`, { as: 'viewer' });
+      expect(rep.data.config.line).toEqual(r.data.after.line); expect(rep.data.config.targets.l1).toBeTruthy();
+      if (slug === SLUG) expect(rep.headers.get('etag')).not.toBe(etag0);
+    }
+    // taking the card out again gives the original line back
+    const back = await call('/api/model', { as: 'admin', body: { remove: 'batch 7' } });
+    expect(back.status).toBe(200); expect(back.data.after.line).toEqual(before.line); expect(back.data.after.ground_truth).toHaveLength(6);
+    expect((await call('/api/model', { as: 'admin', body: { remove: 'nothing by that name' } })).status).toBe(400);
+  });
+  it('a measured style score replaces the assumed constant, and can be cleared', async () => {
+    const r = await call('/api/model', { as: 'admin', body: { style: 31.5, from: 'card of 3 Dec' } });
+    expect(r.status).toBe(200); expect(r.data.after.style).toMatchObject({ ref: 31.5, measured: true, from: 'card of 3 Dec' });
+    const rep = (await call(`/api/subs/${SLUG}/report`, { as: 'viewer' })).data;
+    const card = scorecard(rep.config, rep.episodes, ruleGrouping(rep.config.rule))!;
+    expect(card.style_measured).toBe(true); expect(card.areas.at(-1)!.v).toBe(31.5);
+    expect((await call('/api/model', { as: 'admin', body: { style: 55 } })).status).toBe(400);
+    const cleared = await call('/api/model', { as: 'admin', body: { style: null } });
+    expect(cleared.data.after.style).toEqual({ ref: 27.1 });
+  });
+});
+
 describe('leads ledger', () => {
   it('records a submission: listed leads submitted, every other on hold, unknown ids reported', async () => {
     const leads = (await q<{ lead: string }>("select distinct lead from episodes where slug = $1 and lead not in (select lead from lead_decisions where slug = $1 and status = 's') limit 20", [SLUG])).map((r) => r.lead);
@@ -124,6 +156,9 @@ describe('host and the update cycle', () => {
     const st = (await call(`/api/subs/${SLUG}/status`, { as: 'viewer' })).data;
     expect(st.state).toBe('done'); expect(st.version.number).toBe(v0 + 1);
     expect((await call(`/api/subs/${SLUG}/leads`, { as: 'viewer' })).data.rescore).toHaveLength(0); // the queue was consumed
+    // the re-read lead's episodes were updated in place: still counted in the version they first arrived in
+    const redone = await q<{ added_version: number }>("select e.added_version from episodes e join lead_changes c on c.slug = e.slug and c.lead = e.lead where e.slug = $1 and c.kind = 'rescore' and c.version = $2", [SLUG, v0 + 1]);
+    expect(redone.length).toBeGreaterThan(0); expect(redone.every((r) => r.added_version <= v0)).toBe(true);
   });
   it('updates are refused while the host is off; an admin can start it', async () => {
     await q("update host set state = 'off' where id = 1");

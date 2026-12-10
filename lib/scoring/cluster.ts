@@ -1,7 +1,7 @@
 // Pipeline-side grouping: turns per-episode "things" into scenes for a rule k and a set of counted things (mask),
-// then orders repeats for removal and builds the /10 batch menu. A real pipeline swaps `sameProb` for a trained
-// pairwise model; the rest stays.
-import { internalScore, pRepeat } from './core';
+// then orders repeats for removal and builds the /10 batch menu. The pair model is passed in: the mock one lives here,
+// the real one (lib/pipeline/real/vocab.ts) compares the embeddings of the things' labels.
+import { internalScore } from './core';
 import type { MenuRow, RuleStats } from './types';
 
 export type PipeEpisode = { id: string; dur: number; block: string; things: number[] };
@@ -13,13 +13,15 @@ export function hash01(s: string) {
   return ((h >>> 0) % 100000) / 100000;
 }
 
-// the model's probability that thing i is the same in both episodes (mock: equal values are very likely "same")
-export function sameProb(a: PipeEpisode, b: PipeEpisode): number[] {
-  return a.things.map((v, i) => {
+// A pair model gives, for two episodes, the probability that each of the six things is the same in both.
+export type PairModel = (a: PipeEpisode, b: PipeEpisode) => number[];
+
+// the mock pair model: equal values are very likely "same", with a little deterministic noise
+export const sameProb: PairModel = (a, b) =>
+  a.things.map((v, i) => {
     const noise = (hash01(`${a.id < b.id ? a.id : b.id}|${a.id < b.id ? b.id : a.id}|${i}`) - 0.5) * 0.16;
     return Math.max(0.01, Math.min(0.99, (v === b.things[i] ? 0.9 : 0.1) + noise));
   });
-}
 
 const bits = (mask: number) => [0, 1, 2, 3, 4, 5].filter((i) => mask & (1 << i));
 export const diffCount = (a: PipeEpisode, b: PipeEpisode, mask = 63) => bits(mask).reduce((n, i) => n + (a.things[i] !== b.things[i] ? 1 : 0), 0);
@@ -31,35 +33,103 @@ class UF {
   union(a: number, b: number) { const ra = this.find(a), rb = this.find(b); if (ra !== rb) this.p[Math.max(ra, rb)] = Math.min(ra, rb); }
 }
 
-// two episodes are the same scene when fewer than k of the counted things differ; scenes = connected components
-export function clusterRule(eps: PipeEpisode[], k: number, mask = 63) {
-  const uf = new UF(eps.length), blocks = new Map<string, number[]>();
-  eps.forEach((e, i) => blocks.set(e.block, [...(blocks.get(e.block) || []), i]));
-  for (const idx of blocks.values())
-    for (let x = 0; x < idx.length; x++)
-      for (let y = x + 1; y < idx.length; y++)
-        if (diffCount(eps[idx[x]], eps[idx[y]], mask) < k) uf.union(idx[x], idx[y]);
-  // scene ids: 1.. in order of first appearance
-  const ids = new Map<number, number>(); const scene = eps.map((_, i) => { const r = uf.find(i); if (!ids.has(r)) ids.set(r, ids.size + 1); return ids.get(r)!; });
-  return scene;
-}
-
-// probable repeat in ANOTHER scene: the most likely look-alike that the grouping kept apart
-export function probableRepeats(eps: PipeEpisode[], scene: number[], k: number, mask = 63) {
-  const blocks = new Map<string, number[]>(); eps.forEach((e, i) => blocks.set(e.block, [...(blocks.get(e.block) || []), i]));
-  const out: (string | null)[] = eps.map(() => null), m = bits(mask);
-  for (const idx of blocks.values())
-    for (const i of idx) {
-      let best: [number, string] | null = null;
-      for (const j of idx) {
-        if (i === j || scene[i] === scene[j]) continue;
-        const same = sameProb(eps[i], eps[j]), p = pRepeat(m.map((t) => 1 - same[t]), k);
-        if (p >= 0.5 && (!best || p > best[0])) best = [p, eps[j].id];
-      }
-      out[i] = best ? best[1] : null;
-    }
+// every way to choose r of the given positions
+function subsets(pos: number[], r: number): number[][] {
+  const out: number[][] = [];
+  const go = (start: number, cur: number[]) => {
+    if (cur.length === r) { out.push(cur.slice()); return; }
+    for (let i = start; i <= pos.length - (r - cur.length); i++) { cur.push(pos[i]); go(i + 1, cur); cur.pop(); }
+  };
+  go(0, []);
   return out;
 }
+
+// buckets of episodes (by index) that share a block and the same values on some r of the counted things
+function sharedBuckets(eps: PipeEpisode[], idx: number[], m: number[], r: number) {
+  const buckets = new Map<string, number[]>();
+  for (const S of subsets(m, r)) {
+    const tag = S.join(',');
+    for (const i of idx) {
+      const e = eps[i]; let key = `${e.block}\u0001${tag}`;
+      for (const t of S) key += `\u0001${e.things[t]}`;
+      const b = buckets.get(key); if (b) b.push(i); else buckets.set(key, [i]);
+    }
+  }
+  return buckets;
+}
+
+// Two episodes are the same scene when fewer than k of the counted things differ; scenes = connected components.
+// "Fewer than k of m differ" means "at least r = m - k + 1 are equal", so two such episodes share their values on some
+// r of the m things. Bucketing every episode under each of its r-subsets and joining each bucket finds exactly the same
+// components as comparing every pair, in time linear in the number of episodes (at most 20 subsets each).
+export function clusterRule(eps: PipeEpisode[], k: number, mask = 63) {
+  const uf = new UF(eps.length), m = bits(mask), r = m.length - k + 1;
+  const all = eps.map((_, i) => i);
+  if (r <= 0) {
+    // k is larger than the number of counted things: nothing can differ enough, a block is one scene
+    const first = new Map<string, number>();
+    eps.forEach((e, i) => { const f = first.get(e.block); if (f == null) first.set(e.block, i); else uf.union(f, i); });
+  } else {
+    for (const b of sharedBuckets(eps, all, m, r).values()) for (let j = 1; j < b.length; j++) uf.union(b[0], b[j]);
+  }
+  // scene ids: 1.. in order of first appearance
+  const ids = new Map<number, number>();
+  return eps.map((_, i) => { const root = uf.find(i); if (!ids.has(root)) ids.set(root, ids.size + 1); return ids.get(root)!; });
+}
+
+// P(fewer than k differ) for k = 1..m at once, from the per-thing probabilities of differing
+function tails(q: number[]) {
+  let dist = [1];
+  for (const p of q) { const nd = new Array(dist.length + 1).fill(0); dist.forEach((v, j) => { nd[j] += v * (1 - p); nd[j + 1] += v * p; }); dist = nd; }
+  const out: number[] = []; let c = 0;
+  for (let j = 0; j < q.length; j++) { c += dist[j]; out.push(c); }
+  return out; // out[k - 1] = P(fewer than k differ)
+}
+
+// Blocks up to this size compare every pair; larger ones only compare near misses (pairs that share all but one of the
+// things a repeat would need), which is where probable repeats live.
+export const PAIR_BLOCK_MAX = 1500;
+const BUCKET_CAP = 300;
+
+// Probable repeat in ANOTHER scene, for several rules in one pass: the most likely look-alike the grouping kept apart.
+// scenes[j] is the scene id per episode under rule ks[j]. Returns one array of episode ids (or null) per rule.
+export function probableRepeatsAll(eps: PipeEpisode[], scenes: number[][], ks: number[], mask = 63, model: PairModel = sameProb, blockMax = PAIR_BLOCK_MAX) {
+  const m = bits(mask);
+  const out: (string | null)[][] = ks.map(() => eps.map(() => null));
+  const best: number[][] = ks.map(() => new Array(eps.length).fill(0));
+  const consider = (i: number, j: number, only?: number) => {
+    let t: number[] | null = null;
+    for (let x = 0; x < ks.length; x++) {
+      if (only != null && x !== only) continue;
+      if (scenes[x][i] === scenes[x][j]) continue;
+      if (!t) { const same = model(eps[i], eps[j]); t = tails(m.map((c) => 1 - same[c])); }
+      const p = t[ks[x] - 1];
+      if (p < 0.5) continue;
+      if (p > best[x][i]) { best[x][i] = p; out[x][i] = eps[j].id; }
+      if (p > best[x][j]) { best[x][j] = p; out[x][j] = eps[i].id; }
+    }
+  };
+  const blocks = new Map<string, number[]>(); eps.forEach((e, i) => { const b = blocks.get(e.block); if (b) b.push(i); else blocks.set(e.block, [i]); });
+  for (const idx of blocks.values()) {
+    if (idx.length <= blockMax) { for (let a = 0; a < idx.length; a++) for (let b = a + 1; b < idx.length; b++) consider(idx[a], idx[b]); continue; }
+    ks.forEach((k, x) => {
+      const r = m.length - k; // one fewer shared thing than a repeat needs
+      if (r <= 0) return;
+      const seen = new Set<number>();
+      for (const bucket of sharedBuckets(eps, idx, m, r).values()) {
+        const b = bucket.length > BUCKET_CAP ? bucket.slice(0, BUCKET_CAP) : bucket;
+        for (let p = 0; p < b.length; p++) for (let q2 = p + 1; q2 < b.length; q2++) {
+          const key = b[p] * eps.length + b[q2];
+          if (seen.has(key)) continue; seen.add(key);
+          consider(b[p], b[q2], x);
+        }
+      }
+    });
+  }
+  return out;
+}
+
+export const probableRepeats = (eps: PipeEpisode[], scene: number[], k: number, mask = 63, model: PairModel = sameProb) => probableRepeatsAll(eps, [scene], [k], mask, model)[0];
 
 // Removal order for the /10 batches. Each step removes one repeat (never a scene's longest episode) and records the
 // step as that episode's rank; every scene's longest episode gets rank = #repeats.
@@ -157,14 +227,10 @@ export function rankAndStats(eps: PipeEpisode[], scene: number[], k: number, met
   };
 }
 
-export function groupAll(eps: PipeEpisode[], mask = 63) {
-  const out = [];
-  for (let k = 1; k <= 6; k++) {
-    if (k > bits(mask).length) break;
-    const scene = clusterRule(eps, k, mask);
-    const { rank, stats } = rankAndStats(eps, scene, k);
-    const pr = probableRepeats(eps, scene, k, mask);
-    out.push({ k, scene, rank, pr, stats });
-  }
-  return out;
+export function groupAll(eps: PipeEpisode[], mask = 63, model: PairModel = sameProb, method: RankMethod = 'value') {
+  const ks: number[] = [];
+  for (let k = 1; k <= 6 && k <= bits(mask).length; k++) ks.push(k);
+  const scenes = ks.map((k) => clusterRule(eps, k, mask));
+  const prs = probableRepeatsAll(eps, scenes, ks, mask, model);
+  return ks.map((k, x) => { const { rank, stats } = rankAndStats(eps, scenes[x], k, method); return { k, scene: scenes[x], rank, pr: prs[x], stats }; });
 }
