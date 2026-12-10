@@ -1,13 +1,15 @@
 # Hosted setup on Render: New > Blueprint > pick this repo. Creates a Postgres database and one web service that runs
 # the web server and the worker together. You are asked for ADMIN_EMAIL and ADMIN_PASSWORD; AUTH_SECRET is generated.
+# Both start on Render's free plans: the web service sleeps when idle and the free database is deleted after 30 days.
+# For daily use change the plans to `starter` (web) and `basic-256mb` (database).
 databases:
   - name: score-calculator-db
-    plan: basic-256mb
+    plan: free
 services:
   - type: web
     name: score-calculator
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /api/health
     envVars:
       - key: DATABASE_URL
@@ -21,6 +23,6 @@ services:
       - key: DEMO_DATA
         value: "1"
       - key: SEED_EPISODES
-        value: "1200"
+        value: "600"
       - key: PIPELINE
         value: mock

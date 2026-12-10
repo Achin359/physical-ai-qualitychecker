@@ -16,7 +16,7 @@ More users: `npm run user:create -- <email> <viewer|planner|ops|admin> <password
 
 ## Hosted (Render)
 
-`render.yaml` is a Blueprint: a Postgres database and one Docker web service. In Render: New → Blueprint → connect this repo → pick the branch → enter `ADMIN_EMAIL` and `ADMIN_PASSWORD` when asked → Apply. `AUTH_SECRET` is generated. The service URL is your link. Any other host that builds a Dockerfile and offers Postgres works the same way with the variables above.
+`render.yaml` is a Blueprint: a Postgres database and one Docker web service. In Render: New → Blueprint → connect this repo → pick the branch → enter `ADMIN_EMAIL` and `ADMIN_PASSWORD` when asked → Apply. `AUTH_SECRET` is generated. The service URL is your link. The Blueprint starts on Render's free plans: the web service sleeps when idle (the first visit after that is slow) and the free database is deleted after 30 days. For daily use, change both `plan:` lines in `render.yaml` to `starter` and `basic-256mb`. Any other host that builds a Dockerfile and offers Postgres works the same way with the variables above.
 
 ## Do it yourself (Docker Compose)
 
