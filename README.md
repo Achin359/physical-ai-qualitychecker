@@ -39,7 +39,7 @@ Sign in as any of these (the role decides what you can change):
 | `lib/ledger.ts` | Lead decisions, submissions and undo, carried leads, rescore queue, shared selection |
 | `lib/report.ts` | Report payload, episode detail and look-alikes, closest scenes, custom-mask grouping, usage |
 | `lib/auth.ts`, `middleware.ts` | Sessions (signed JWT cookie) and the role ladder |
-| `app/api/**` | 21 route handlers (PRD §8, plus auth and health) |
+| `app/api/**` | 22 route handlers (PRD §8, plus auth and health) |
 | `app/**/page.tsx` | 14 pages (PRD §6) |
 | `scripts/` | migrate, seed, worker, mock upload, API test runner |
 | `tests/` | 25 unit tests on the formulas, 15 API integration tests |
