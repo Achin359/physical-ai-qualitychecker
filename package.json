@@ -16,7 +16,9 @@
     "test:api:full": "bash scripts/test-api.sh",
     "sample:bucket": "tsx scripts/sample-bucket.ts",
     "stub:models": "tsx scripts/stub-models.ts",
-    "regroup": "tsx scripts/regroup.ts"
+    "regroup": "tsx scripts/regroup.ts",
+    "user:create": "tsx scripts/create-user.ts",
+    "start:all": "bash scripts/start.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1188.0",

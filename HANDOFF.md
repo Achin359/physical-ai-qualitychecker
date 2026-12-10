@@ -259,6 +259,8 @@ Pipeline stages and start %: Listing the folders 2, Starting workers 4, Extracti
 | `scripts/` | `migrate.ts`, `seed.ts`, `worker.ts`, `mock-upload.ts`, `regroup.ts`, `sample-bucket.ts`, `stub-models.ts`, `test-api.sh` |
 | `tests/scoring.test.ts`, `tests/pipeline.test.ts`, `tests/api.test.ts` | 31 + 13 unit tests, 17 API tests |
 | `docs/PIPELINE.md` | Real pipeline: settings, local trial, what needs calibrating, compute cost |
+| `Dockerfile`, `docker-compose.yml`, `render.yaml`, `scripts/start.sh`, `scripts/bootstrap.ts`, `docs/DEPLOY.md` | Deployment: one image (web + worker), DIY with Compose, hosted with a Render Blueprint, first-boot admin from `ADMIN_EMAIL` / `ADMIN_PASSWORD` |
+| `lib/demo.ts`, `scripts/create-user.ts` | Demo users and demo submissions (used by seed and first boot); add or change a user |
 | `.github/workflows/ci.yml` | Typecheck, unit tests (installs ffmpeg), build, API tests on Postgres 16 |
 
 ### 4.3 Database schema
@@ -424,6 +426,7 @@ Done on branch `score-calculator-updates` (10 Dec 2026): rename to Score Calcula
 
 Left, in suggested order:
 
+0. **Deploy it.** The Docker image and the Render Blueprint are written but have never been built (no Docker Hub access where they were written); `scripts/start.sh` itself is tested. First deploy: watch the build log, then sign in with the admin from the environment.
 1. **Run the real pipeline on real video.** Nothing here has touched Awign's bucket or a real vision model: it was verified end to end on a local sample bucket with a stand-in model server. First real run: a small folder, `PIPELINE_CONCURRENCY=2`, read the cards it writes, then follow the calibration table in `docs/PIPELINE.md` (difficulty rubric, `VOCAB_SIM`, pair model, quality thresholds).
 2. **Re-fit the buyer line on this pipeline's own shares.** Process the six scored deliveries, record each as a submission, and re-enter them on the Method page. Until then a /40 from the real pipeline is not the buyer's scale.
 3. **Confirm where Awign's labels come from.** The adapter reads `metadata.json` per lead or episode; if labels live elsewhere (a sheet, an API), write a small exporter or change `readMeta` in `lib/pipeline/real/index.ts`.

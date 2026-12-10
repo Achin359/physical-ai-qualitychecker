@@ -27,6 +27,10 @@ Sign in as any of these (the role decides what you can change):
 | ops@example.com | ops123 | ops | + record submissions, rescore, mappings, run updates |
 | admin@example.com | admin123 | admin | + create submissions, start / hold / stop the scoring host |
 
+## Deploying
+
+Hosted (Render Blueprint) or do-it-yourself (Docker Compose): see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## What's where
 
 | Path | What |

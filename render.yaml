@@ -1,0 +1,26 @@
+# Hosted setup on Render: New > Blueprint > pick this repo. Creates a Postgres database and one web service that runs
+# the web server and the worker together. You are asked for ADMIN_EMAIL and ADMIN_PASSWORD; AUTH_SECRET is generated.
+databases:
+  - name: score-calculator-db
+    plan: basic-256mb
+services:
+  - type: web
+    name: score-calculator
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: score-calculator-db, property: connectionString }
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_DATA
+        value: "1"
+      - key: SEED_EPISODES
+        value: "1200"
+      - key: PIPELINE
+        value: mock
