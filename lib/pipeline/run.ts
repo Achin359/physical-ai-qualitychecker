@@ -77,10 +77,10 @@ export async function processRun(runId: number, delayMs?: number) {
       const hoursNew = fresh.reduce((a, e) => a + e.dur, 0) / 3600;
       const note = `update by ${run.started_by}: ${fresh.length} episodes added, ${gone.length} removed${rescore.length ? `, ${rescore.length} re-read` : ''}${failed.length ? `, ${failed.length} could not be read` : ''}`;
       await c.query('insert into versions (slug, number, note, episodes, hours, hours_processed, added, gone, changed, kept, score) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
-        [slug, version, version === 1 ? `first run by ${run.started_by}: all attached folders scored${failed.length ? `, ${failed.length} videos could not be read` : ''}` : note, +st.rows[0].n, st.rows[0].h ?? 0, hoursNew, fresh.length, gone.length, rescore.length, +st.rows[0].n - fresh.length, score]);
+        [slug, version, version === 1 ? `first run by ${run.started_by}: all attached folders scored${failed.length ? `, ${failed.length} could not be read` : ''}` : note, +st.rows[0].n, st.rows[0].h ?? 0, hoursNew, fresh.length, gone.length, rescore.length, +st.rows[0].n - fresh.length, score]);
       await c.query('update submissions set version = $2, built_at = now(), pending = null where slug = $1', [slug, version]);
     });
-    await q("update runs set state = 'done', stage = 'Published', pct = 100, finished_at = now(), message = $2 where id = $1", [runId, `version ${version} published${failed.length ? `; ${failed.length} videos could not be read and will be tried again on the next update` : ''}`]);
+    await q("update runs set state = 'done', stage = 'Published', pct = 100, finished_at = now(), message = $2 where id = $1", [runId, `version ${version} published${failed.length ? `; ${failed.length} ${failed.length === 1 ? 'video' : 'videos'} could not be read and will be tried again on the next update` : ''}`]);
   } catch (e) {
     await q("update runs set state = 'failed', finished_at = now(), message = $2 where id = $1", [runId, (e as Error).message]);
     throw e;

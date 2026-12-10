@@ -3,7 +3,8 @@
 You are picking up a project mid-flight. This file is self-contained: it explains what the product is, every formula it uses, how the rebuild is structured, how to run and test it, and what is left to do. Read it end to end before changing code.
 
 **Owner:** Achin Gupta, Director of Product at Awign. Awign collects egocentric (first-person, head-camera) video of manual work and delivers it to a buyer as robot-learning training data.
-**State as of 10 Dec 2026:** a working rebuild exists (Next.js + Postgres). 25 unit tests and 15 API integration tests pass. The code ships as `dataset-reports.zip` (a git bundle with history is inside). It is not on GitHub yet.
+**Name:** the product is called **Score Calculator** (it was "Dataset Reports" in the PRD and in the first version of this file).
+**State as of 10 Dec 2026:** a working rebuild exists (Next.js + Postgres) with a real pipeline adapter behind a switch. 44 unit tests and 17 API integration tests pass. The code is on GitHub at `Achin359/physical-ai-qualitychecker` (`main` = the first rebuild; branch `score-calculator-updates` = everything described as new below).
 
 ---
 
@@ -73,6 +74,8 @@ inverse: shareFor(V) = (V − a) / b
 
 The line is fitted at rule 3 on six scored deliveries. Fit error is at most 4.7, held-out error at most 6.0, so show it as a band (±6). Example: 19.7 / 40 corresponds to share 0.4217; 40 / 40 needs share 0.665.
 
+**Re-fit (new).** The line is ordinary least squares of the buyer's score on the share; `fitLine` reproduces a, b, 4.7 and 6.0 exactly from the six rows below. An admin adds a new scored card on the Method page (or `POST /api/model`); `refit` recomputes a, b and both error bands and writes them to every submission. A fit with a falling line or fewer than two distinct shares is refused.
+
 | Delivery | Scored | Buyer's score /40 | Share | Line |
 | --- | --- | --- | --- | --- |
 | Pilot | 2026-08-18 | 7.7 | 0.276 | 7.6 |
@@ -93,7 +96,7 @@ S_k = 10 × eff / N
 
 ### 3.4 Diverse batches (the /10 menu)
 
-The pipeline ranks every repeat for removal. **The rebuild's ranking is a greedy approximation:** always take a repeat from the currently largest scene, shortest first. Each scene's longest episode is never removed and gets rank = number of repeats. For each target t = 1 to 10, `cut` is the number of steps until the score reaches t. An episode is in the t/10 batch when `rank ≥ cut`. Batches are nested.
+The pipeline ranks every repeat for removal. **Ranking (changed):** each step removes the repeat that costs the fewest hours for the score it buys, i.e. the largest (score gain ÷ episode hours) over every scene's shortest remaining repeat. With S = Σ c ln c over scene sizes, score = 10 × exp(−S / n), so the gain from a scene depends only on its size; scenes are bucketed by size with the cheapest repeat on top, which makes a step cost one look per distinct size. On 30,000 mock episodes at rule 3 the 8/10 batch keeps 3,807 h against 3,604 h for the earlier rule (always take from the largest scene), which is still available as `rankAndStats(..., 'largest')`. Each scene's longest episode is never removed and gets rank = number of repeats. For each target t = 1 to 10, `cut` is the number of steps until the score reaches t. An episode is in the t/10 batch when `rank ≥ cut`. Batches are nested.
 
 ### 3.5 Removal sequence and plan to a target
 
@@ -134,10 +137,11 @@ TV(c, T) = ½ Σ_i | c_i / Σc − T_i / ΣT |              distance to the gold
 | Task | 10 | min(10, 0.0697 × expH(L3) × 0.8 + 3.32 × 0.9) | Estimate (L3 is a proxy) |
 | Difficulty quality | 20 | see below | Reproduced |
 | Requirements quality | 10 | min(10, 7.5 − 0.0375 × max(0, 100 × rep − 20) + 1.8) | Estimate |
-| Style quality | 40 | 27.1 (constant) | Estimate |
+| Style quality | 40 | 27.1 (assumed constant), or the buyer's latest style score once an admin enters it | Estimate until entered |
 
 ```
 Overall = 100 × Σ area points / 170
+Overall without style = 100 × (Σ area points − style) / 130      (shown next to the overall on Select)
 Difficulty = 20 × exp(−0.01382 × max(0, easy% − E*) − 0.01948 × max(0, medium% − M*))
 ```
 
@@ -213,7 +217,7 @@ Pipeline stages and start %: Listing the folders 2, Starting workers 4, Extracti
 - **TypeScript must stay on 5.x.** TypeScript 7 (the Go port) breaks Next 15's tsconfig parsing and `@/` path aliases silently fail.
 - **Auth:** email + password (bcrypt), session is a signed JWT (`jose`, HS256) in an httpOnly cookie `dr_session`. `middleware.ts` requires a session everywhere except `/login`, `/api/auth/login`, `/api/health`. Route handlers check roles.
 - **Roles (ladder):** viewer < planner < ops < admin. viewer reads; planner also saves the shared selection; ops also records submissions, rescores, uploads mappings, checks and runs updates; admin also creates submissions and starts, holds and stops the host.
-- **Mock pipeline:** the GPU pipeline is replaced by a deterministic generator. Everything downstream (grouping, scores, plans, ledger) is real code. The seeded data scores about 20 / 40 at rule 3, close to the real 19.7.
+- **Pipeline switch:** `PIPELINE=mock` (default) is a deterministic generator; `PIPELINE=real` reads the bucket and runs models (§4.4, `docs/PIPELINE.md`). Everything downstream (grouping, scores, plans, ledger) is the same code. The seeded mock data scores about 20 / 40 at rule 3, close to the real 19.7.
 - **Improvements over the original:** auth and roles on every route, with writes logged to `events`; a slim report payload (about 1 to 2 MB for 3k episodes, ETag per version) instead of 44 MB, with long fields fetched per episode; custom masks grouped on the server on demand (cached) instead of precomputed combo files; no fake scoring delay; absolute in-page links; keyboard-reachable table rows.
 
 ### 4.2 File map
@@ -222,11 +226,20 @@ Pipeline stages and start %: Listing the folders 2, Starting workers 4, Extracti
 | --- | --- |
 | `lib/scoring/types.ts` | Episode, RuleStats, BuyerConfig, Formulas, Ledger types; `DEFAULT_FORMULAS` |
 | `lib/scoring/core.ts` | Every formula in §3, scene grouping and naming, display helpers |
-| `lib/scoring/cluster.ts` | `clusterRule` (union-find within blocks), `rankAndStats` (removal ranks, menu, curve), `probableRepeats`, `sameProb` (mock pairwise model), `groupAll` |
+| `lib/scoring/cluster.ts` | `clusterRule` (linear-time bucketing within blocks), `rankAndStats` (removal ranks, menu, curve), `probableRepeatsAll`, `PairModel` type, `sameProb` (mock pair model), `groupAll` |
 | `lib/scoring/overview.ts` | Re-exports core plus the "Everything" batch row |
 | `lib/config.ts` | `DEFAULT_BUYER_CONFIG`: line, formulas, golden targets, caps, ground truth (trimmed to the mock taxonomy) |
+| `lib/pipeline/types.ts`, `adapter.ts` | `PipelineAdapter` interface (list folders, list videos, process), stage names, `getAdapter()` |
 | `lib/pipeline/mock.ts` | Mock adapter: `generateFolder(bucket, prefix, videos)` → episodes with labels, six things, cards, quality, footage grade |
-| `lib/pipeline/run.ts` | `pendingFor` (folder check), `processRun` (stages, diff, insert/delete, regroup, carried detection, version) |
+| `lib/pipeline/real/storage.ts` | S3-compatible storage (R2, S3, MinIO) and a local-folder backend; key parsing |
+| `lib/pipeline/real/video.ts` | ffmpeg: probe, evenly spaced stills (left eye of stereo), quality statistics |
+| `lib/pipeline/real/vision.ts`, `prompt.ts`, `embed.ts` | OpenAI-compatible vision and embedding clients; the prompt and difficulty rubric |
+| `lib/pipeline/real/vocab.ts`, `vocab-db.ts` | Vocabulary: the six descriptions → category ids; the real pair model |
+| `lib/pipeline/real/index.ts` | The real adapter: read, describe, save the raw reading, assign ids, assemble episodes |
+| `lib/pipeline/real/stub.ts`, `sample.ts` | Stand-in model server and sample-bucket generator for local runs and tests |
+| `lib/pipeline/pairs.ts` | Which pair model is in use (mock or vocabulary-based) |
+| `lib/pipeline/run.ts` | `pendingFor` (folder check), `processRun` (list, diff, process new and re-scored, upsert/delete, regroup, carried detection, version) |
+| `lib/model.ts` | The buyer model shared by all submissions: current config in `settings`, add / remove a scored card with re-fit, style input |
 | `lib/host.ts` | Host state machine: off → starting → on → stopping → off; idle stop; hold |
 | `lib/ledger.ts` | Lead id resolution, record / undo submission, rescore queue, mapping upload, shared selection, ledger summary |
 | `lib/report.ts` | Report payload, custom-mask grouping, episode detail with look-alikes, closest scenes, usage |
@@ -241,11 +254,12 @@ Pipeline stages and start %: Listing the folders 2, Starting workers 4, Extracti
 | `components/update-card.tsx` | Update card (check, update, confirm, live %), HostCard |
 | `components/top-bar.tsx` | Header, tabs, hours counter, theme, sign out |
 | `app/**/page.tsx` | 14 pages (§4.6) |
-| `app/api/**/route.ts` | 22 route handlers (§4.5) |
-| `db/migrations/001_init.sql` | Schema (§4.3) |
-| `scripts/` | `migrate.ts`, `seed.ts`, `worker.ts`, `mock-upload.ts`, `test-api.sh` |
-| `tests/scoring.test.ts`, `tests/api.test.ts` | 25 unit tests, 15 API tests |
-| `.github/workflows/ci.yml` | Typecheck, unit tests, build, API tests on Postgres 16 |
+| `app/api/**/route.ts` | 23 route handlers (§4.5) |
+| `db/migrations/001_init.sql`, `002_model_and_pipeline.sql` | Schema (§4.3) |
+| `scripts/` | `migrate.ts`, `seed.ts`, `worker.ts`, `mock-upload.ts`, `regroup.ts`, `sample-bucket.ts`, `stub-models.ts`, `test-api.sh` |
+| `tests/scoring.test.ts`, `tests/pipeline.test.ts`, `tests/api.test.ts` | 31 + 13 unit tests, 17 API tests |
+| `docs/PIPELINE.md` | Real pipeline: settings, local trial, what needs calibrating, compute cost |
+| `.github/workflows/ci.yml` | Typecheck, unit tests (installs ffmpeg), build, API tests on Postgres 16 |
 
 ### 4.3 Database schema
 
@@ -268,16 +282,25 @@ Pipeline stages and start %: Listing the folders 2, Starting workers 4, Extracti
 | `host` | id = 1 | state, type, started_at/by, stopped_at, stop_reason, hold_until, last_busy |
 | `mock_folders` | bucket, prefix | videos, layout (what the fake bucket holds) |
 | `events` | id | user_email, event, props, ua (analytics and audit) |
+| `settings` | key | value JSON. `buyer_config` = the current buyer model new submissions start from |
+| `thing_vocab` | param, id | label, vec (embedding), n. The real pipeline's vocabulary for the six things |
+| `episode_raw` | bucket, key | size, data (probe, quality, vision answer, metadata). Saved per video so nothing is paid for twice |
+| `pipeline_failures` | slug, id | video_key, error, tries. Videos the last run could not read |
+
+`episodes` also has `video_key` (the object key of its video). `submissions.config` carries `model_rev`, bumped on every buyer-model change.
 
 Lead status rule: `submitted` or `hold` from `lead_decisions`; a lead with no decision but in `carried` is `hold`; otherwise `new`.
 
 ### 4.4 Pipeline, worker and host
 
 - **Worker** (`npm run worker`): every second it ticks the host state machine; when the host is on it takes the oldest queued update run and calls `processRun`.
-- **`processRun`:** generate the expected episodes from the submission's folders, diff against the DB (new / gone), log removed leads, insert new episodes, consume the rescore queue, regroup everything (k = 1 to 6, block = L2), detect carried leads (same uuid already in another submission), write a version row with the buyer score, bump `submissions.version`. Stage delay is `STAGE_DELAY_MS`.
-- **Grouping** (`clusterRule`): within each L2 block, union two episodes when fewer than k of the counted things differ; scenes are connected components (chaining is possible, as in the original).
+- **`processRun`:** ask the adapter to list the videos in the submission's folders, diff against the DB (new / gone), ask it to process the new ones plus any lead in the rescore queue, log removed leads, insert new episodes and update re-read ones in place (they keep `added_version`), record failures, regroup everything (k = 1 to 6, block = L2) with the pair model in use, detect carried leads (same uuid already in another submission), write a version row with the buyer score, bump `submissions.version`.
+- **Adapters** (`PipelineAdapter`): `listFolders`, `folderExists`, `listVideos`, `process(refs, progress, {force})`. Mock: generates episodes and walks the stages with `STAGE_DELAY_MS`. Real: see `docs/PIPELINE.md`; in short ffmpeg stills and quality → one vision-model request per video → raw reading saved to `episode_raw` → labels embedded and mapped to ids through `thing_vocab`. Failed videos go to `pipeline_failures` and are retried on the next update.
+- **Grouping** (`clusterRule`): within each L2 block, two episodes are joined when fewer than k of the m counted things differ, i.e. when at least r = m − k + 1 are equal. Every episode is bucketed under each of its r-subsets of things and each bucket is joined, which gives exactly the scenes of comparing every pair (tested) in linear time: 30,000 episodes, all six rules, about 2 s. Scenes are connected components (chaining is possible, as in the original). L2 blocking is kept as a rule of the product, not for speed; removing it is now a one-line change in `regroup` (block = '') but it changes scores.
+- **Probable repeats** (`probableRepeatsAll`): one pass over pairs for all six rules. Blocks up to 1,500 episodes compare every pair; larger blocks compare only near misses (pairs sharing all but one of the things a repeat needs), and skip rule k = m.
+- **Pair model:** mock = `sameProb`; real = `vocabPairModel` (same id → 0.95; different ids → logistic on the cosine of the two labels' embeddings). The real one is a starting point with three hand-set numbers, not a trained model.
 - **Mock data:** archetypes per bucket (place + workflow, Zipf-weighted so some are filmed often); each thing perturbed with probability 0.12 to 0.32 per thing; segments of a lead share most things. IDs are SHA-1 based. (An earlier weak hash produced UUID collisions; do not go back to it.)
-- **Host:** `HOST_BOOT_SECONDS` (15), `HOST_STOP_SECONDS` (5), `HOST_IDLE_MINUTES` (10). Start with a slug queues an update that runs once the host is up. Stop is refused while a run is in progress.
+- **Host:** still a mock state machine. `HOST_BOOT_SECONDS` (15), `HOST_STOP_SECONDS` (5), `HOST_IDLE_MINUTES` (10). Start with a slug queues an update that runs once the host is up. Stop is refused while a run is in progress.
 
 ### 4.5 API
 
@@ -290,12 +313,14 @@ All JSON, `cache: no-store`. Errors return `{error}` with a real status code.
 | `GET /api/auth/me` | any | – | `{user}` or 401 |
 | `GET /api/health` | open | – | `{ok}` |
 | `GET /api/site` | viewer | – | site config |
+| `GET /api/model` | viewer | – | the buyer model: line, error bands, scored deliveries, style input, model_rev |
+| `POST /api/model` | admin | `{card:{label, scored, client, share}}`, `{remove: label}` or `{style: points or null, from?}` | before / after; re-fits the line for every submission; 400 if the fit is refused |
 | `GET /api/usage` | viewer | – | distinct hours, deliveries, daily, per submission |
 | `GET /api/subs` | viewer | – | submissions with latest run, score, counts; used folders; host |
 | `POST /api/subs` | admin | `{name, sources:[{bucket, prefixes[]}]}` | `{slug}`; 409 if host off; queues the first run |
 | `GET /api/buckets/<b>/folders` | admin | – | folders with videos and hours estimate, and where each is used; 409 if host off |
-| `GET /api/subs/<slug>/report` | viewer | – | report payload, ETag `"<slug>-v<version>"`, 304 on match; `{ready:false}` before the first run |
-| `GET /api/subs/<slug>/status` | viewer | – | state, stage, pct, counts, version, pending, host |
+| `GET /api/subs/<slug>/report` | viewer | – | report payload, ETag `"<slug>-v<version>-m<model_rev>"`, 304 on match; `{ready:false}` before the first run |
+| `GET /api/subs/<slug>/status` | viewer | – | state, stage, pct, counts, version, pending, host, failures (videos the last run could not read) |
 | `POST /api/subs/<slug>/update` | ops | `{check:true}` or `{}` | check: pending counts; update: queues a run. 409 `host_off` if the host is off |
 | `GET /api/subs/<slug>/leads` | viewer | – | decisions, submissions, carried, changes, rescore, selection, summary |
 | `POST /api/subs/<slug>/selection` | planner | `{ids[], from}` | saved selection (unknown ids dropped) |
@@ -325,7 +350,7 @@ Lead ids are accepted in any of these forms: lead id, `lead_id_<id>`, episode id
 | `/s/<slug>/scenes`, `/scenes/<id>` | Scene list; scene page with what it looks like, closest other scenes (paired tiles, P(repeat), per-thing chips), episodes with "in batches up to" |
 | `/s/<slug>/episodes`, `/episodes/<id>` | AND search; episode page with the six things, scene, probable repeat, batch chips, look-alikes, details, quality |
 | `/s/<slug>/quality` | Flagged episodes with filter chips |
-| `/s/<slug>/method` | How it is scored, ground-truth table, version history, limits |
+| `/s/<slug>/method` | How it is scored, ground-truth table with each miss, version history, limits. Admins: add a scored delivery (share typed or taken from a recorded submission, with a preview of the new line), remove one, enter or clear the measured style score |
 
 The mock has no stills or video, so `Thumb` draws a colour tile hashed from the workspace and work kind (look-alikes look alike).
 
@@ -357,7 +382,9 @@ npm run worker                  # second terminal
 
 Users: `viewer@example.com / viewer123`, `planner@… / planner123`, `ops@… / ops123`, `admin@… / admin123`.
 
-Env vars: `DATABASE_URL`, `AUTH_SECRET`, `HOST_BOOT_SECONDS`, `HOST_STOP_SECONDS`, `HOST_IDLE_MINUTES`, `STAGE_DELAY_MS`, `ALLOWANCE_HOURS`, `SEED_EPISODES`, optional `SITE`, `SITE_NAME`, `HOST_TYPE`.
+Env vars: `DATABASE_URL`, `AUTH_SECRET`, `HOST_BOOT_SECONDS`, `HOST_STOP_SECONDS`, `HOST_IDLE_MINUTES`, `STAGE_DELAY_MS`, `ALLOWANCE_HOURS`, `SEED_EPISODES`, optional `SITE`, `SITE_NAME`, `HOST_TYPE`. Real pipeline: `PIPELINE`, `STORAGE*`, `VISION_*`, `EMBED_*` and tuning knobs, all listed in `docs/PIPELINE.md`.
+
+After pulling a change to grouping or ranking, run `npm run regroup` to recompute scenes and batches for existing submissions without a pipeline run.
 
 Seeded data: bucket `awign-ots` with folders `batch-oct-21`, `batch-oct-28`, `batch-nov-10`; bucket `awign-pilot` with `pilot` (300 videos). Submissions `october-batches` and `lead-pool` (overlapping, so "processed before" and "evaluated before" have data). 250 leads of `lead-pool` are recorded as submitted.
 
@@ -369,8 +396,8 @@ Simulate new video: `npm run mock:upload -- awign-ots batch-nov-10 120`, then "C
 
 | Layer | Command | What it proves |
 | --- | --- | --- |
-| Unit (25 tests) | `npm test` | Every formula against the PRD numbers: buyer line reproduces the fitted points; internal score 10 / 5 / 2; plans reach target and h_add solves (K + h) / (T + h) = s; kept hand-over when a lead holds a scene's longest; difficulty 20 × e^(−0.691) at 50% easy; overall = 100 × points / 170; pull-to-cap; Poisson-binomial; pickers; scene nesting |
-| API (15 tests) | `createdb reports_test` once, then `npm run test:api:full` | Resets and seeds `reports_test` (600 episodes), builds, starts on port 3100, runs tests, stops. Auth 401/redirect, role 403s, ETag 304, browser formulas reproduce the published score, rule nesting, combo, look-alikes, record and undo, uuid lead names, shared selection, full update cycle (40 new → check → update → version +1 → rescore consumed), host-off 409, admin creates a submission, distinct hours counted once |
+| Unit (44 tests) | `npm test` | Every formula against the PRD numbers; the line re-fit reproduces a, b, 4.7 and 6.0; the new ranking keeps at least as many hours as the old at every target; bucketed grouping equals pairwise grouping; storage listing, ffmpeg stills and quality on generated clips, vision JSON parsing, vocabulary and pair model (ffmpeg tests skip if ffmpeg is missing). Formulas: buyer line reproduces the fitted points; internal score 10 / 5 / 2; plans reach target and h_add solves (K + h) / (T + h) = s; kept hand-over when a lead holds a scene's longest; difficulty 20 × e^(−0.691) at 50% easy; overall = 100 × points / 170; pull-to-cap; Poisson-binomial; pickers; scene nesting |
+| API (17 tests) | `createdb reports_test` once, then `npm run test:api:full` | Resets and seeds `reports_test` (600 episodes), builds, starts on port 3100, runs tests, stops. Auth 401/redirect, role 403s, ETag 304, browser formulas reproduce the published score, rule nesting, combo, look-alikes, record and undo, uuid lead names, shared selection, full update cycle (40 new → check → update → version +1 → rescore consumed), host-off 409, admin creates a submission, distinct hours counted once, buyer-model change (roles, re-fit for all submissions, ETag, undo), measured style score, re-scored leads keep their first version |
 | UI smoke | Playwright against `next start` | Every page renders with no console errors or 404s; rule and mask changes; best-hours pick; plan → selection; in-page links stay inside `/s/<slug>/`; ops records a submission |
 | CI | `.github/workflows/ci.yml` | Typecheck, unit, build, API tests on Postgres 16 |
 
@@ -386,21 +413,25 @@ Simulate new video: `npm run mock:upload -- awign-ots batch-nov-10 120`, then "C
 4. **Weak mock hash:** a 100,000-value hash caused UUID collisions. IDs now use SHA-1.
 5. **Relative links:** from `/s/<slug>` (no trailing slash), `href="plan"` resolves to `/s/plan`. Always build links with `useU()`.
 6. **Scripts outside Next** do not load `.env` by themselves; `lib/db.ts` calls `process.loadEnvFile('.env')` when `DATABASE_URL` is missing.
+7. **x264 is lossy even on a still picture:** two clips of the same image do not decode to identical frames. The sample-bucket clips are encoded with `-qp 0` so the stand-in model server (which keys on image bytes) sees repeats as repeats.
+8. **`npm run db:seed` with `PIPELINE=real`** seeds users only; the demo submissions are mock data.
 
 ---
 
-## 8. Not done yet, in suggested order
+## 8. Done since the first handoff, and what is left
 
-1. **Push to GitHub.** Achin creates an empty repo and connects GitHub; then push the bundle (`git clone dataset-reports.bundle`) to it.
-2. **Real pipeline adapter.** Replace `lib/pipeline/mock.ts` with: list the real bucket (S3 or R2; folders `lead_id_<id>/episode_uuid_<uuid>/stereo.mp4`), extract keyframes, embed, ask a vision model for the six things as category ids, grade difficulty from the footage, compute quality stats. Return the same episode shape including `things`. Replace `sameProb` in `cluster.ts` with a trained pairwise model, and use embedding nearest-neighbours instead of L2 blocks for candidate pairs at scale.
-3. **Real host.** Replace `startHost` / `stopHost` in `lib/host.ts` with EC2 StartInstances / StopInstances; keep the states. Run the worker on the box.
-4. **Video and stills.** Serve video through a signed-URL route (`/v/<slug>/<id>` in the original) and real thumbnail sprites; replace `Thumb`.
-5. **Pipeline toggle** (v1 / v2 / hard-only) and the **segments switch** (count segments of one recording once per scene), both described in the PRD §4.
-6. **Scale.** At 30k+ episodes: move `removalSeq`, `plan`, `scorecard` and `bestHours` into a Web Worker; consider a columnar report payload.
-7. **Better removal ranking.** The /10 batch ranking is greedy by largest scene; the original removes "where they cost the fewest hours for the score they buy".
-8. **Model upkeep.** Re-fit the buyer line (a, b) when a new scored card arrives; replace the style constant with a measured input, or label the overall as excluding style.
+Done on branch `score-calculator-updates` (10 Dec 2026): rename to Score Calculator; push to GitHub; real pipeline adapter (was item 2, except the parts listed below); better removal ranking (was item 7); buyer-line re-fit and style input (was item 8); linear-time grouping (part of item 6).
 
----
+Left, in suggested order:
+
+1. **Run the real pipeline on real video.** Nothing here has touched Awign's bucket or a real vision model: it was verified end to end on a local sample bucket with a stand-in model server. First real run: a small folder, `PIPELINE_CONCURRENCY=2`, read the cards it writes, then follow the calibration table in `docs/PIPELINE.md` (difficulty rubric, `VOCAB_SIM`, pair model, quality thresholds).
+2. **Re-fit the buyer line on this pipeline's own shares.** Process the six scored deliveries, record each as a submission, and re-enter them on the Method page. Until then a /40 from the real pipeline is not the buyer's scale.
+3. **Confirm where Awign's labels come from.** The adapter reads `metadata.json` per lead or episode; if labels live elsewhere (a sheet, an API), write a small exporter or change `readMeta` in `lib/pipeline/real/index.ts`.
+4. **Real host.** Replace `startHost` / `stopHost` in `lib/host.ts` with the provider's start / stop calls (EC2, or E2E's API); keep the states. Run the worker on the box. If the vision model is an API, no GPU host is needed and the host can become a plain worker VM.
+5. **Video and stills.** Serve video through a signed-URL route (`/v/<slug>/<id>` in the original) and real thumbnails (the pipeline already extracts stills; save one per episode); replace `Thumb`.
+6. **Pipeline toggle** (v1 / v2 / hard-only) and the **segments switch** (count segments of one recording once per scene), both described in the PRD §4.
+7. **Scale in the browser.** At 30k+ episodes: move `removalSeq`, `plan`, `scorecard` and `bestHours` into a Web Worker; consider a columnar report payload. (Server-side grouping is already fast.)
+8. **Show failed videos in the UI.** They are in the run message and the status API; a list on the Overview would help ops.
 
 ## 9. Conventions
 
@@ -409,3 +440,5 @@ Simulate new video: `npm run mock:upload -- awign-ots batch-nov-10 120`, then "C
 - Writes always go through `route(minRole, …, auditName)` so they are role-checked and logged.
 - Keep `lib/scoring/core.ts` pure (no DOM, no DB) so it stays testable and usable on both sides.
 - Add a unit test for any formula change and an API test for any new endpoint.
+- Buyer-model changes go through `lib/model.ts` so every submission and the report cache stay in step.
+- Never let a signed URL reach the database, a log or the screen (`video.ts` strips it from ffmpeg errors).

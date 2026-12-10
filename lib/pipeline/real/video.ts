@@ -9,11 +9,13 @@ import { join } from 'node:path';
 const FFMPEG = () => process.env.FFMPEG_PATH || 'ffmpeg';
 const FFPROBE = () => process.env.FFPROBE_PATH || 'ffprobe';
 
-function run(cmd: string, args: string[], timeoutMs: number): Promise<string> {
+// `input` is cut out of error text: for a bucket it is a signed URL, which must not end up in the database or on screen
+function run(cmd: string, args: string[], timeoutMs: number, input: string): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) reject(new Error(`${cmd.split('/').pop()} failed: ${String(stderr || err.message).trim().split('\n').slice(-2).join(' ').slice(0, 300)}`));
-      else resolve(stdout);
+      if (!err) return resolve(stdout);
+      const why = err.killed ? `timed out after ${Math.round(timeoutMs / 1000)} s` : String(stderr || err.message).split(input).join('<video>').trim().split('\n').slice(-2).join(' ').replace(/\[[^\]]*@ 0x[0-9a-f]+\]\s*/g, '').slice(0, 300);
+      reject(new Error(`${cmd.split('/').pop()} could not read the video: ${why}`));
     });
   });
 }
@@ -23,7 +25,7 @@ export type Probe = { dur: number; width: number; height: number; fps: number; f
 const ratio = (s: string | undefined) => { if (!s) return 0; const [a, b] = s.split('/').map(Number); return b ? a / b : a || 0; };
 
 export async function probe(input: string): Promise<Probe> {
-  const out = await run(FFPROBE(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,nb_frames,duration:format=duration', '-of', 'json', input], 60000);
+  const out = await run(FFPROBE(), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,r_frame_rate,nb_frames,duration:format=duration', '-of', 'json', input], 60000, input);
   const j = JSON.parse(out) as { streams?: { width?: number; height?: number; r_frame_rate?: string; nb_frames?: string; duration?: string }[]; format?: { duration?: string } };
   const s = j.streams?.[0];
   if (!s?.width || !s.height) throw new Error('no video stream');
@@ -52,7 +54,7 @@ export async function stills(input: string, p: Probe, n = Number(process.env.KEY
       args.push('-map', `${i}:v:0`, '-frames:v', '1', '-vf', `${crop}scale=${width}:-2`, '-q:v', '5', join(dir, `${i}.jpg`));
       args.push('-map', `${i}:v:0`, '-frames:v', '1', '-vf', `${crop}scale=${GRAY_W}:${GRAY_H},format=gray`, '-f', 'rawvideo', join(dir, `${i}.gray`));
     });
-    await run(FFMPEG(), args, Number(process.env.FFMPEG_TIMEOUT_MS || 180000));
+    await run(FFMPEG(), args, Number(process.env.FFMPEG_TIMEOUT_MS || 180000), input);
     const jpegs: Buffer[] = [], grays: Uint8Array[] = [], kept: number[] = [];
     for (let i = 0; i < n; i++) {
       try {

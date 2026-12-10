@@ -82,7 +82,7 @@ export default function Method() {
           <Card>
             <span className="eyebrow">Style quality</span>
             <p className="hint">Style is worth 40 of the {cfg.formulas.total} points and cannot be computed from the footage labels. It is {st.measured ? <>set to <b>{sc40(st.ref)} / 40</b> from {st.from || 'a buyer card'}</> : <>assumed at <b>{sc40(st.ref)} / 40</b></>}. Enter the buyer&apos;s latest style score to use it instead.</p>
-            <div className="row">
+            <div className="row" style={{ alignItems: 'flex-end' }}>
               <label className="f">Style score / 40<input type="number" min={0} max={40} step={0.1} value={style} onChange={(e) => setStyle(e.target.value)} style={{ width: 90 }} /></label>
               <button className="btn primary sm" disabled={busy || style === '' || +style < 0 || +style > 40} onClick={() => send({ style: +style, from: `card entered ${today()}` }, 'Style score saved.')}>Use this score</button>
               {st.measured && <button className="btn sm" disabled={busy} onClick={() => send({ style: null }, 'Back to the assumed style score.')}>Go back to the assumed score</button>}

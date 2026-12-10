@@ -33,16 +33,19 @@ Sign in as any of these (the role decides what you can change):
 | --- | --- |
 | `lib/scoring/core.ts` | Every formula in PRD §5: hours-kept share, buyer line, removal plans, scorecard, repeat probability, caps, best-hours picker |
 | `lib/scoring/cluster.ts` | Grouping episodes into scenes per rule k and set of things; removal ranks; /10 batch menu |
-| `lib/pipeline/mock.ts` | Mock pipeline: synthetic episodes per bucket folder (swap for a real adapter) |
+| `lib/pipeline/types.ts`, `adapter.ts` | The pipeline adapter interface; `PIPELINE=real` or `mock` picks one |
+| `lib/pipeline/mock.ts` | Mock pipeline: synthetic episodes per bucket folder |
+| `lib/pipeline/real/` | Real pipeline: S3 / R2 listing, ffmpeg stills and quality, vision model, vocabulary of the six things, pair model |
+| `lib/model.ts` | The buyer model shared by all submissions: line re-fit, scored deliveries, style input |
 | `lib/pipeline/run.ts` | A pipeline run: diff folders, process, regroup, publish a version |
 | `lib/host.ts` | Scoring-host state machine (off → starting → on → idle stop) |
 | `lib/ledger.ts` | Lead decisions, submissions and undo, carried leads, rescore queue, shared selection |
 | `lib/report.ts` | Report payload, episode detail and look-alikes, closest scenes, custom-mask grouping, usage |
 | `lib/auth.ts`, `middleware.ts` | Sessions (signed JWT cookie) and the role ladder |
-| `app/api/**` | 22 route handlers (PRD §8, plus auth and health) |
+| `app/api/**` | 23 route handlers (PRD §8, plus auth, health and the buyer model) |
 | `app/**/page.tsx` | 14 pages (PRD §6) |
-| `scripts/` | migrate, seed, worker, mock upload, API test runner |
-| `tests/` | 25 unit tests on the formulas, 15 API integration tests |
+| `scripts/` | migrate, seed, worker, mock upload, regroup, sample bucket, stand-in models, API test runner |
+| `tests/` | 44 unit tests (formulas and pipeline parts), 17 API integration tests |
 
 ## Changes from the original (from the PRD's risks)
 
@@ -51,11 +54,13 @@ Sign in as any of these (the role decides what you can change):
 - **Custom sets of things are grouped on the server on demand** instead of precomputed combo files.
 - **No fake scoring delay**: the Select scorecard updates as you tick.
 - **Absolute links, keyboard-reachable table rows, no `window.confirm` on page load.**
+- **Diverse batches drop the cheapest repeats first** (fewest hours per point of score), so every /10 batch keeps more hours than the original's greedy order.
+- **The buyer line can be re-fitted from the Method page** when a new scored card arrives, and the style score can be entered instead of assumed.
 
-Not in this build: the v1 / v2 / hard-only pipeline toggle, the segments switch, video playback (the mock has no files), the Ego-Exo4D truth card.
+Not in this build: the v1 / v2 / hard-only pipeline toggle, the segments switch, video playback and real thumbnails, the Ego-Exo4D truth card.
 
 ## Going to real data
 
-Replace `lib/pipeline/mock.ts` with an adapter that lists the real bucket (S3 / R2), extracts keyframes, embeds them, and asks a vision model for the six things. It must return the same `MockEpisode` shape, including `things` (category ids per thing). Replace `sameProb` in `cluster.ts` with your pairwise model. Replace `startHost` / `stopHost` in `lib/host.ts` with EC2 calls. Nothing else changes.
+Set `PIPELINE=real` and point it at the bucket and the models; [docs/PIPELINE.md](docs/PIPELINE.md) has the settings, a way to try it locally with no credentials, what still needs calibrating, and compute cost. The real adapter lives in `lib/pipeline/real/`. Still mocked: the scoring host (`lib/host.ts` is a state machine, not EC2 calls) and thumbnails / video playback.
 
 See [TESTING.md](TESTING.md) for how to test it.
