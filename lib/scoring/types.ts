@@ -64,7 +64,7 @@ export type Formulas = {
   job: { a: number; n: number };
   task: { a: number; b: number; cover: number; scale: number };
   requirements: { base: number; pen: number; capture: number };
-  style: { ref: number };
+  style: { ref: number; measured?: boolean; from?: string }; // ref = points out of 40; measured = taken from a buyer card (from = which one)
   total: number;
 };
 
@@ -88,6 +88,7 @@ export type BuyerConfig = {
     next_delivery: Partial<Record<Dim, Record<string, number>>>;
   };
   ground_truth: { label: string; scored: string; client: number; share: number }[];
+  model_rev?: number; // bumped whenever the line, ground truth or style input changes
 };
 
 // The buyer's scorecard parameters reverse-engineered in the PRD (customer.json, update 14).

@@ -168,6 +168,7 @@ export default function Select() {
             <div className="big">{sc40(card.total)}<small> / 100 overall</small></div>
             {!whole && <p className={card.total - full.total > 0.05 ? 'good' : card.total - full.total < -0.05 ? 'over' : 'muted'}>{Math.abs(card.total - full.total) < 0.05 ? 'same as the whole pool' : `${card.total > full.total ? '+' : ''}${sc40(card.total - full.total)} vs the whole pool`}</p>}
             <p className="hint">The buyer&apos;s scorecard: visual diversity plus nine areas, summed over {cfg.formulas.total} and scaled to 100. Visual diversity alone is <b>{sc40(card.areas[0].v)} / 40</b>.</p>
+            <p className="hint">{card.style_measured ? 'Style uses the buyer\'s latest score' : 'Style is an assumed constant'} ({sc40(cfg.formulas.style.ref)} / 40). Without the style area: <b>{sc40(card.total_ex_style)} / 100</b>.</p>
             <p className="hint">{plural(selLeads.size, 'lead')} · {plural(card.n, 'episode')} · {fmtH(card.hours)} · {plural(card.scenes, 'scene')} · {pct(card.share)} of hours kept</p>
             {card.areas.map((a, i) => <AreaRow key={a.key} a={a} ref0={whole ? undefined : full.areas[i]} />)}
             <p className="hint">Difficulty mix {Math.round(card.easy)} / {Math.round(card.med)} / {Math.round(card.hard)} easy / medium / hard (graded from the footage) against the {bar.easy} / {bar.medium} / {100 - bar.easy - bar.medium} bar. Repetitive {pct(card.rep)}. ~ = estimated.</p>

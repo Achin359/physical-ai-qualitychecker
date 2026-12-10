@@ -8,7 +8,7 @@ import { processRun } from '../lib/pipeline/run';
 const SIZE = Number(process.env.SEED_EPISODES || 2400); // episodes in the main submission
 
 async function main() {
-  await q('truncate users, submissions, runs, events, mock_folders, lead_changes, rescore_queue, carried, lead_decisions, submission_leads restart identity cascade');
+  await q('truncate settings, thing_vocab, pipeline_failures, users, submissions, runs, events, mock_folders, lead_changes, rescore_queue, carried, lead_decisions, submission_leads restart identity cascade');
   await q("update host set state = 'on', started_at = now(), started_by = 'seed', last_busy = now(), stop_reason = null where id = 1");
   for (const [email, name, role, pw] of [
     ['admin@example.com', 'Admin', 'admin', 'admin123'],

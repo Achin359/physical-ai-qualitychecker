@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   bestHours, buyerScore, catStats, concentration, expH, groupScenes, internalScore, keptShare, plan, pRepeat,
-  removalSeq, ruleGrouping, sceneStatus, scorecard, shareFor, targetList, tvDist, withinCaps, effOf, fmtH, pct, sc10,
+  removalSeq, ruleGrouping, sceneStatus, scorecard, shareFor, targetList, tvDist, withinCaps, effOf, fmtH, pct, sc10, fitLine, refit,
 } from '../lib/scoring/core';
+import { DEFAULT_BUYER_CONFIG } from '../lib/config';
+import { generateFolder } from '../lib/pipeline/mock';
 import { clusterRule, groupAll, rankAndStats, type PipeEpisode } from '../lib/scoring/cluster';
 import { DEFAULT_FORMULAS, type BuyerConfig, type Episode } from '../lib/scoring/types';
 
@@ -41,6 +43,29 @@ describe('5.2 buyer scale line', () => {
     expect(buyerScore(cfg, 1)).toBe(40);
     expect(shareFor(cfg, 19.7)).toBeCloseTo(0.4217, 3);
     expect(buyerScore(cfg, shareFor(cfg, 25))).toBeCloseTo(25, 9);
+  });
+});
+
+describe('5.2b re-fitting the line', () => {
+  const gt = DEFAULT_BUYER_CONFIG.ground_truth;
+  it('least squares on the six scored deliveries gives the published line and error bands', () => {
+    const f = fitLine(gt)!;
+    expect(f.a).toBeCloseTo(-15.4309, 3); expect(f.b).toBeCloseTo(83.2992, 3);
+    expect(f.fit_max_err).toBeCloseTo(4.7, 1); expect(f.loo_max_err!).toBeCloseTo(6.0, 1);
+  });
+  it('a new scored card moves the line and keeps the config consistent', () => {
+    const r = refit(DEFAULT_BUYER_CONFIG, [...gt, { label: 'Batch 7', scored: '2026-12-01', client: 26, share: 0.5 }]);
+    expect(r.ok).toBe(true);
+    expect(r.cfg.ground_truth.length).toBe(7);
+    expect(r.cfg.line).not.toEqual(DEFAULT_BUYER_CONFIG.line);
+    const again = fitLine(r.cfg.ground_truth)!;
+    expect(r.cfg.line.a).toBeCloseTo(again.a, 3); expect(r.cfg.fit_max_err).toBeCloseTo(again.fit_max_err, 1);
+  });
+  it('refuses points that cannot carry a rising line', () => {
+    expect(fitLine([{ share: 0.4, client: 20 }])).toBeNull();
+    expect(fitLine([{ share: 0.4, client: 20 }, { share: 0.4, client: 22 }])).toBeNull();
+    const down = refit(DEFAULT_BUYER_CONFIG, [{ label: 'a', scored: '2026-01-01', client: 30, share: 0.3 }, { label: 'b', scored: '2026-01-02', client: 10, share: 0.6 }]);
+    expect(down.ok).toBe(false); expect(down.cfg).toBe(DEFAULT_BUYER_CONFIG);
   });
 });
 
@@ -124,6 +149,17 @@ describe('5.6 scorecard', () => {
     c.areas.forEach((a) => expect(a.v!).toBeLessThanOrEqual(a.max + 1e-9));
     expect(c.areas.find((a) => a.key === 'env')!.v).toBeCloseTo(0.257 * 2 + 5.71, 6); // two envs exactly on target
   });
+  it('the total without style drops the style area from both sides; a measured style score replaces the constant', () => {
+    const list = Array.from({ length: 12 }, (_, i) => ep({ l1: i % 2 ? 'Home' : 'Retail' }));
+    const c = scorecard(cfg, list, g3)!;
+    const pts = c.areas.reduce((a, x) => a + (x.v || 0), 0);
+    expect(c.style_measured).toBe(false);
+    expect(c.total_ex_style).toBeCloseTo((100 * (pts - 27.1)) / 130);
+    const m = scorecard({ ...cfg, formulas: { ...cfg.formulas, style: { ref: 33, measured: true } } }, list, g3)!;
+    expect(m.areas.at(-1)).toMatchObject({ key: 'style', v: 33, exact: true });
+    expect(m.total - c.total).toBeCloseTo((100 * (33 - 27.1)) / 170);
+    expect(m.total_ex_style).toBeCloseTo(c.total_ex_style);
+  });
   it('requirements: 40% repetitive costs 0.0375 per point over 20', () => {
     const list = Array.from({ length: 10 }, (_, i) => ep({ rep: i < 4 }));
     expect(scorecard(cfg, list, g3)!.areas.find((a) => a.key === 'req')!.v).toBeCloseTo(7.5 - 0.0375 * 20 + 1.8);
@@ -192,6 +228,36 @@ describe('pipeline grouping', () => {
     const scene = clusterRule(eps, 3);
     const { rank, stats } = rankAndStats(eps, scene, 3);
     expect(stats.repeats).toBe(1); expect(rank).toEqual([1, 0, 1]);
+  });
+});
+
+describe('5.4 removal ranking for the /10 batches', () => {
+  const P = (id: string, scene: number, dur: number): PipeEpisode & { scene: number } => ({ id, dur, block: 'b', things: [scene, 0, 0, 0, 0, 0], scene });
+  it('takes the repeat that costs the fewest hours for the score it buys, not simply one from the largest scene', () => {
+    // scene 1: four long episodes; scenes 2 and 3: pairs whose repeat is a short clip
+    const eps = [P('a1', 1, 3600), P('a2', 1, 3500), P('a3', 1, 3400), P('a4', 1, 3300), P('b1', 2, 3600), P('b2', 2, 60), P('c1', 3, 3600), P('c2', 3, 90)];
+    const scene = eps.map((e) => e.scene);
+    const largest = rankAndStats(eps, scene, 3, 'largest'), value = rankAndStats(eps, scene, 3, 'value');
+    expect(largest.rank[3]).toBe(0); // old rule: the largest scene's shortest episode (55 min) goes first
+    expect(value.rank[5]).toBe(0); // new rule: the 1-minute clip goes first
+    expect(value.rank[7]).toBe(1);
+    // both keep every scene's longest episode to the end, and end on the same set
+    for (const r of [largest, value]) { expect(r.rank[0]).toBe(5); expect(r.rank[4]).toBe(5); expect(r.rank[6]).toBe(5); expect(r.stats.menu[9].episodes).toBe(3); }
+  });
+  it('on a realistic set, every /10 batch keeps at least as many hours as the old ranking, and the score never falls', () => {
+    const eps = generateFolder({ bucket: 'awign-ots', prefix: 'rank-test', videos: 900, layout: 'leads' }).map((e) => ({ id: e.id, dur: e.dur, block: e.l2, things: e.things }));
+    for (const k of [2, 3, 4]) {
+      const scene = clusterRule(eps, k);
+      const a = rankAndStats(eps, scene, k, 'largest'), b = rankAndStats(eps, scene, k, 'value');
+      expect(b.stats.score).toBe(a.stats.score);
+      let more = 0;
+      for (let t = 0; t < 10; t++) { expect(b.stats.menu[t].hours).toBeGreaterThanOrEqual(a.stats.menu[t].hours - 0.05); if (b.stats.menu[t].hours > a.stats.menu[t].hours + 0.05) more++; }
+      expect(more).toBeGreaterThan(0);
+      for (let i = 1; i < b.stats.curve.length; i++) expect(b.stats.curve[i][0]).toBeGreaterThanOrEqual(b.stats.curve[i - 1][0] - 1e-3);
+      // ranks: each repeat has its own step, every scene's longest shares the top rank
+      const R = b.stats.repeats, steps = b.rank.filter((r) => r < R);
+      expect(new Set(steps).size).toBe(R); expect(b.rank.filter((r) => r === R).length).toBe(b.stats.scenes);
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-# Handoff: Dataset Reports platform (Formant × Awign rebuild)
+# Handoff: Score Calculator (Formant × Awign dataset reports rebuild)
 
 You are picking up a project mid-flight. This file is self-contained: it explains what the product is, every formula it uses, how the rebuild is structured, how to run and test it, and what is left to do. Read it end to end before changing code.
 

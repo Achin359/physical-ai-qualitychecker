@@ -1,6 +1,6 @@
-# Dataset reports
+# Score Calculator
 
-A rebuild of the Formant × Awign dataset-reports platform from its PRD: it scores egocentric video submissions for visual diversity on the buyer's 40-point scale, plans which leads to drop or add to hit a target, scores any selection on the buyer's full 100-point scorecard, and keeps the per-lead submission ledger.
+Score Calculator (earlier called Dataset Reports) is a rebuild of the Formant × Awign dataset-reports platform from its PRD. It scores egocentric video submissions for visual diversity on the buyer's 40-point scale, plans which leads to drop or add to hit a target, scores any selection on the buyer's full 100-point scorecard, and keeps the per-lead submission ledger.
 
 It is written fresh from the PRD, not copied from Formant's code. The GPU pipeline is replaced by a **mock pipeline** that generates realistic, deterministic data; everything downstream of it (grouping into scenes, scores, plans, the ledger) is real code.
 

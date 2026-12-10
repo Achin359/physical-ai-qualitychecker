@@ -1,4 +1,4 @@
--- Dataset reports: schema v1
+-- Score Calculator: schema v1
 create table if not exists users (
   id serial primary key,
   email text unique not null,

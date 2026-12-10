@@ -84,6 +84,45 @@ export function keptShare(eps: Episode[], g: Grouping) {
 export const buyerScore = (cfg: BuyerConfig, share: number) => Math.min(cfg.scale, cfg.line.a + cfg.line.b * share);
 export const shareFor = (cfg: BuyerConfig, score: number) => (score - cfg.line.a) / cfg.line.b;
 
+// ---------- 5.2b re-fitting the line when the buyer scores another delivery ----------
+// Ordinary least squares of the buyer's score on the hours-kept share. fit_max_err is the largest miss on the points
+// used; loo_max_err the largest miss on a point when the line is fitted without it (needs 3+ points).
+export type FitPoint = { share: number; client: number };
+export type LineFit = { a: number; b: number; fit_max_err: number; loo_max_err: number | null; n: number };
+
+function ols(pts: FitPoint[]) {
+  const n = pts.length, mx = pts.reduce((a, p) => a + p.share, 0) / n, my = pts.reduce((a, p) => a + p.client, 0) / n;
+  const sxx = pts.reduce((a, p) => a + (p.share - mx) ** 2, 0);
+  if (n < 2 || sxx < 1e-12) return null;
+  const b = pts.reduce((a, p) => a + (p.share - mx) * (p.client - my), 0) / sxx;
+  return { a: my - b * mx, b };
+}
+
+export function fitLine(points: FitPoint[]): LineFit | null {
+  const pts = points.filter((p) => Number.isFinite(p.share) && Number.isFinite(p.client));
+  const f = ols(pts);
+  if (!f) return null;
+  const miss = (l: { a: number; b: number }, p: FitPoint) => Math.abs(l.a + l.b * p.share - p.client);
+  let loo: number | null = null;
+  if (pts.length >= 3) {
+    loo = 0;
+    for (let i = 0; i < pts.length; i++) { const l = ols(pts.filter((_, j) => j !== i)); if (!l) { loo = null; break; } loo = Math.max(loo, miss(l, pts[i])); }
+  }
+  return { a: f.a, b: f.b, fit_max_err: Math.max(...pts.map((p) => miss(f, p))), loo_max_err: loo, n: pts.length };
+}
+
+// the config with the line re-fitted on its ground truth; unchanged when the points cannot carry a rising line
+export function refit(cfg: BuyerConfig, ground_truth: BuyerConfig['ground_truth'] = cfg.ground_truth): { cfg: BuyerConfig; fit: LineFit | null; ok: boolean; why?: string } {
+  const fit = fitLine(ground_truth);
+  if (!fit) return { cfg, fit, ok: false, why: 'Needs at least two scored deliveries with different hours-kept shares.' };
+  if (fit.b <= 0) return { cfg, fit, ok: false, why: 'These points give a line that falls as diversity rises; check the scores and shares.' };
+  const r1 = (x: number) => Math.round(x * 10) / 10, r4 = (x: number) => Math.round(x * 1e4) / 1e4;
+  return {
+    ok: true, fit,
+    cfg: { ...cfg, ground_truth, line: { a: r4(fit.a), b: r4(fit.b) }, fit_max_err: r1(fit.fit_max_err), loo_max_err: r1(fit.loo_max_err ?? fit.fit_max_err) },
+  };
+}
+
 // ---------- 5.3 internal score out of 10 ----------
 // eff = exp(Shannon entropy of scene sizes) = the effective number of evenly filmed scenes; score = 10 * eff / N
 export function effOf(sizes: Iterable<number>) {
@@ -206,7 +245,9 @@ export const diffBar = (cfg: BuyerConfig) => {
 };
 
 export type Area = { key: string; name: string; v: number | null; max: number; exact: boolean; band?: number };
-export type Scorecard = { n: number; hours: number; share: number; scenes: number; areas: Area[]; total: number; easy: number; med: number; hard: number; rep: number | null; l1: Map<string, number> };
+// total = every area over 170; total_ex_style leaves the style area out (it is the same constant for any selection
+// until a measured value is set), so it only moves with things the selection changes
+export type Scorecard = { n: number; hours: number; share: number; scenes: number; areas: Area[]; total: number; total_ex_style: number; style_measured: boolean; easy: number; med: number; hard: number; rep: number | null; l1: Map<string, number> };
 
 export function scorecard(cfg: BuyerConfig, list: Episode[], gBuyer: Grouping, repLoaded = true): Scorecard | null {
   const F: Formulas = cfg.formulas || DEFAULT_FORMULAS, n = list.length;
@@ -237,10 +278,13 @@ export function scorecard(cfg: BuyerConfig, list: Episode[], gBuyer: Grouping, r
     { key: 'task', name: 'Task diversity', v: Math.min(10, task), max: 10, exact: false },
     { key: 'diff', name: 'Difficulty quality', v: dq, max: 20, exact: true },
     { key: 'req', name: 'Requirements quality', v: req, max: 10, exact: false },
-    { key: 'style', name: 'Style quality', v: F.style.ref, max: 40, exact: false },
+    { key: 'style', name: 'Style quality', v: Math.max(0, Math.min(40, F.style.ref)), max: 40, exact: !!F.style.measured },
   ];
-  const pts = areas.reduce((a, x) => a + (x.v || 0), 0);
-  return { n, hours: ks.total, share: ks.share, scenes: ks.scenes, areas, total: (100 * pts) / F.total, easy, med, hard, rep, l1: c.l1 };
+  const pts = areas.reduce((a, x) => a + (x.v || 0), 0), style = areas[areas.length - 1];
+  return {
+    n, hours: ks.total, share: ks.share, scenes: ks.scenes, areas, total: (100 * pts) / F.total,
+    total_ex_style: (100 * (pts - (style.v || 0))) / (F.total - style.max), style_measured: !!F.style.measured, easy, med, hard, rep, l1: c.l1,
+  };
 }
 
 // ---------- 5.7 probability a pair is a repeat ----------

@@ -24,7 +24,7 @@ export function TopBar() {
   const cur = page === 'scenes' || page === 'episodes' ? page : page;
   return (
     <header className="top"><div className="bar">
-      <Link href="/" className="brand">Dataset reports</Link>
+      <Link href="/" className="brand">Score Calculator</Link>
       {slug && <nav className="tabs">{TABS.map(([k, v]) => <Link key={k} className={cur === k ? 'on' : ''} href={`/s/${slug}/${k}`}>{v}</Link>)}</nav>}
       <span className="spacer" />
       {hrs != null && <Link href="/usage" className="muted" title="Every hour of footage, counted once"><b style={{ color: 'var(--text)' }}>{num(Math.round(hrs))}</b> distinct hours processed</Link>}

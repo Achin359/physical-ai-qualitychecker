@@ -1,5 +1,5 @@
 import { bad, body, json, route } from '@/lib/api';
-import { DEFAULT_BUYER_CONFIG } from '@/lib/config';
+import { currentBuyerConfig } from '@/lib/model';
 import { one, q } from '@/lib/db';
 import { hostInfo, hostIsOn } from '@/lib/host';
 
@@ -29,7 +29,7 @@ export const POST = route('admin', async (req, user) => {
   if (!(await hostIsOn())) return json({ state: 'host_off', error: 'The scoring host is off. Start it first.', host: await hostInfo() }, 409);
   let slug = slugify(name), i = 2;
   while (await one('select 1 from submissions where slug = $1', [slug])) slug = `${slugify(name)}-${i++}`;
-  await q('insert into submissions (slug, name, created_by, sources, config) values ($1,$2,$3,$4,$5)', [slug, name, user.email, JSON.stringify(b.sources), DEFAULT_BUYER_CONFIG]);
+  await q('insert into submissions (slug, name, created_by, sources, config) values ($1,$2,$3,$4,$5)', [slug, name, user.email, JSON.stringify(b.sources), await currentBuyerConfig()]);
   await q("insert into runs (slug, kind, state, started_by) values ($1, 'update', 'queued', $2)", [slug, user.email]);
   return json({ slug });
 }, 'create submission');

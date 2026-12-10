@@ -61,44 +61,83 @@ export function probableRepeats(eps: PipeEpisode[], scene: number[], k: number, 
   return out;
 }
 
-// removal order: repeatedly take a repeat from the currently largest scene (the biggest entropy gain), shortest first.
-// rank = step at which an episode goes; every scene's longest episode is never removed and gets rank = #repeats.
-export function rankAndStats(eps: PipeEpisode[], scene: number[], k: number): { rank: number[]; stats: RuleStats } {
+// Removal order for the /10 batches. Each step removes one repeat (never a scene's longest episode) and records the
+// step as that episode's rank; every scene's longest episode gets rank = #repeats.
+//   'value'   (default) take the repeat that costs the fewest hours for the score it buys: the largest
+//             (score gain) / (episode hours) over every scene's shortest remaining repeat. The gain from a scene
+//             depends only on its size, so scenes are bucketed by size and each bucket keeps its cheapest repeat on top.
+//   'largest' the earlier approximation: always take from the currently largest scene, shortest first.
+export type RankMethod = 'value' | 'largest';
+
+class MinHeap {
+  private h: number[] = [];
+  constructor(private before: (a: number, b: number) => boolean) {}
+  get size() { return this.h.length; }
+  peek() { return this.h[0]; }
+  push(x: number) { const h = this.h; h.push(x); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (this.before(h[i], h[p])) { [h[i], h[p]] = [h[p], h[i]]; i = p; } else break; } }
+  pop() {
+    const h = this.h, top = h[0], last = h.pop()!;
+    if (h.length) { h[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && this.before(h[l], h[m])) m = l; if (r < h.length && this.before(h[r], h[m])) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } }
+    return top;
+  }
+}
+
+export function rankAndStats(eps: PipeEpisode[], scene: number[], k: number, method: RankMethod = 'value'): { rank: number[]; stats: RuleStats } {
   const N = eps.length, groups = new Map<number, number[]>();
   scene.forEach((s, i) => groups.set(s, [...(groups.get(s) || []), i]));
   const queues = new Map<number, number[]>(); // repeats per scene, shortest first
   const sizes = new Map<number, number>();
-  let keptSecs = 0, totalSecs = 0;
+  let totalSecs = 0;
   groups.forEach((idx, s) => {
     const sorted = idx.slice().sort((a, b) => eps[b].dur - eps[a].dur || (eps[a].id < eps[b].id ? -1 : 1));
-    keptSecs += eps[sorted[0]].dur;
     queues.set(s, sorted.slice(1).reverse());
     sizes.set(s, idx.length);
   });
   eps.forEach((e) => { totalSecs += e.dur; });
   const R = N - groups.size;
   const rank = new Array(N).fill(R);
-  // max-heap on scene size
-  const heap: number[] = [...groups.keys()].filter((s) => sizes.get(s)! > 1);
-  const less = (a: number, b: number) => sizes.get(a)! < sizes.get(b)! || (sizes.get(a) === sizes.get(b) && a > b);
-  const up = (i: number) => { while (i > 0) { const p = (i - 1) >> 1; if (less(heap[p], heap[i])) { [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } else break; } };
-  const down = (i: number) => { for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && less(heap[m], heap[l])) m = l; if (r < heap.length && less(heap[m], heap[r])) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } };
-  for (let i = (heap.length >> 1) - 1; i >= 0; i--) down(i);
 
+  // score = 10 * exp(H) / n = 10 * exp(-S / n) with S = sum of c ln c over scene sizes
   let n = N, S = 0; sizes.forEach((c) => { S += c * Math.log(c); });
-  const score = () => (n ? (10 * Math.exp(Math.log(n) - S / n)) / n : 0);
+  const scoreOf = (s: number, m: number) => (m ? 10 * Math.exp(-s / m) : 0);
+  const drop = (c: number) => -c * Math.log(c) + (c > 1 ? (c - 1) * Math.log(c - 1) : 0); // change in S when a scene of size c loses one
   let hours = totalSecs / 3600;
-  const curve: [number, number][] = [[score(), hours]];
-  const trace: { score: number; hours: number }[] = [{ score: score(), hours }];
-  let step = 0;
-  while (heap.length) {
-    const s = heap[0], q = queues.get(s)!, i = q.shift()!;
-    rank[i] = step++;
-    const c = sizes.get(s)!; S += -c * Math.log(c) + (c > 1 ? (c - 1) * Math.log(c - 1) : 0);
-    sizes.set(s, c - 1); n--; hours -= eps[i].dur / 3600;
-    if (c - 1 <= 1) { heap[0] = heap[heap.length - 1]; heap.pop(); if (heap.length) down(0); } else down(0);
-    trace.push({ score: score(), hours });
+  const trace: { score: number; hours: number }[] = [{ score: scoreOf(S, n), hours }];
+  const head = (s: number) => eps[queues.get(s)![0]].dur;
+  const cheaper = (a: number, b: number) => head(a) < head(b) || (head(a) === head(b) && a < b);
+  const larger = (a: number, b: number) => sizes.get(a)! > sizes.get(b)! || (sizes.get(a) === sizes.get(b) && a < b);
+
+  // 'value': one heap of scenes per scene size, cheapest next repeat on top; 'largest': a single heap, largest scene on top
+  const buckets = new Map<number, MinHeap>();
+  const put = (s: number) => {
+    const c = method === 'value' ? sizes.get(s)! : 0;
+    let h = buckets.get(c); if (!h) buckets.set(c, (h = new MinHeap(method === 'value' ? cheaper : larger)));
+    h.push(s);
+  };
+  groups.forEach((_, s) => { if (sizes.get(s)! > 1) put(s); });
+
+  const next = (): number | null => {
+    if (method === 'largest') { const h = buckets.get(0); return h && h.size ? h.pop() : null; }
+    const cur = scoreOf(S, n);
+    let best: { c: number; s: number; v: number } | null = null;
+    buckets.forEach((h, c) => {
+      if (!h.size) return;
+      const s = h.peek(), v = (scoreOf(S + drop(c), n - 1) - cur) / Math.max(eps[queues.get(s)![0]].dur, 1e-9);
+      if (!best || v > best.v + 1e-15 || (Math.abs(v - best.v) <= 1e-15 && (c > best.c || (c === best.c && s < best.s)))) best = { c, s, v };
+    });
+    if (!best) return null;
+    return buckets.get((best as { c: number }).c)!.pop();
+  };
+
+  for (let step = 0, s = next(); s != null; s = next(), step++) {
+    const i = queues.get(s)!.shift()!, c = sizes.get(s)!;
+    rank[i] = step;
+    S += drop(c); sizes.set(s, c - 1); n--; hours -= eps[i].dur / 3600;
+    if (c - 1 > 1) put(s);
+    trace.push({ score: scoreOf(S, n), hours });
   }
+
+  const curve: [number, number][] = [[trace[0].score, trace[0].hours]];
   const every = Math.max(1, Math.floor(trace.length / 250));
   trace.forEach((t, i) => { if (i && (i % every === 0 || i === trace.length - 1)) curve.push([+t.score.toFixed(3), +t.hours.toFixed(1)]); });
   const menu: MenuRow[] = [];
