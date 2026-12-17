@@ -420,6 +420,16 @@ Simulate new video: `npm run mock:upload -- awign-ots batch-nov-10 120`, then "C
 
 ---
 
+## 7b. Where the hosting work stopped (17 Dec 2026)
+
+- **Decision:** host on Achin's own CPU machine (reached by SSH), free. Not Render, not Cloudflare.
+- **Why not Render:** it asks for a credit card before it creates a Blueprint. The Blueprint (`render.yaml`, free plans) stays in the repo, unused.
+- **Why not Cloudflare:** Containers can run the Docker image, but they need the Workers Paid plan, and the app needs an outside Postgres.
+- **Next action:** on the machine, clone branch `score-calculator-updates`, then run `bash scripts/setup-vm.sh`. It asks for the admin email and password, writes `.env`, builds and starts with Docker Compose. Then open port 3000 (VS Code forwards it, or `ssh -L 3000:localhost:3000`).
+- **Not yet done:** the Docker image has never been built. If the build fails, read `docker compose logs app` and fix the Dockerfile or `scripts/start.sh`.
+- **After it runs:** walk through the test steps in the setup page (Lead pool, Plan, Select, Leads, How we scored it, new submission from `awign-pilot` / `pilot`).
+- **Open questions for Achin:** merge the branch into `main`? Where do Awign's own labels live? Which vision model for the first real run? Build the stereo calibration check (Sampson error, corrected intrinsics and extrinsics)?
+
 ## 8. Done since the first handoff, and what is left
 
 Done on branch `score-calculator-updates` (10 Dec 2026): rename to Score Calculator; push to GitHub; real pipeline adapter (was item 2, except the parts listed below); better removal ranking (was item 7); buyer-line re-fit and style input (was item 8); linear-time grouping (part of item 6).
