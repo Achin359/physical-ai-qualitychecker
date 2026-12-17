@@ -20,13 +20,15 @@ More users: `npm run user:create -- <email> <viewer|planner|ops|admin> <password
 
 ## Do it yourself (Docker Compose)
 
+Shortest way: `bash scripts/setup-vm.sh`. It asks for the admin email and password, writes `.env` with a random secret, then builds and starts everything. The manual steps are:
+
 ```bash
 cp .env.example .env        # set AUTH_SECRET, and ADMIN_EMAIL + ADMIN_PASSWORD (or DEMO_USERS=1)
 docker compose up -d --build
 docker compose logs -f app  # wait for "Ready"
 ```
 
-Open `http://localhost:3000`. Data lives in the `dbdata` volume. Update with `git pull && docker compose up -d --build`. On a VM, put it behind HTTPS (a reverse proxy such as Caddy) before sharing the address; over plain http the session cookie is not marked secure.
+Open `http://localhost:3000`. From a laptop, reach a remote machine without opening any port: `ssh -L 3000:localhost:3000 <user>@<machine>`, then open `http://localhost:3000`. Data lives in the `dbdata` volume. Update with `git pull && docker compose up -d --build`. On a VM, put it behind HTTPS (a reverse proxy such as Caddy) before sharing the address; over plain http the session cookie is not marked secure.
 
 ## Real pipeline
 
