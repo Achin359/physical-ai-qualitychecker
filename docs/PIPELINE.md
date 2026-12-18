@@ -52,7 +52,7 @@ export VISION_BASE_URL=http://127.0.0.1:8089/v1 VISION_MODEL=stub EMBED_BASE_URL
 npm run db:migrate && npm run db:seed      # users only when PIPELINE=real
 npm run sample:bucket                      # 24 short clips: 8 scenes, 3 clips each
 npm run stub:models &                      # stand-in vision + embedding server
-npm run build && npm start & npm run worker &
+npm run dev & npm run worker &                  # API + worker (in server/); then `cd ../web && npm run dev`
 ```
 
 Sign in as admin, start the host, type bucket `awign-sample`, tick `batch-1`, create. The stand-in server understands nothing about pictures: it gives identical stills identical answers, which is enough to exercise every step. Expect 8 scenes of 3.
@@ -61,7 +61,7 @@ Sign in as admin, start the host, type bucket `awign-sample`, tick `batch-1`, cr
 
 | Piece | State | To finish |
 | --- | --- | --- |
-| Difficulty rubric in the prompt | Generic wording | Paste the buyer's definition into `DIFFICULTY_RUBRIC` (or `lib/pipeline/real/prompt.ts`), then compare against the buyer's grades on a scored delivery |
+| Difficulty rubric in the prompt | Generic wording | Paste the buyer's definition into `DIFFICULTY_RUBRIC` (or `server/src/pipeline/real/prompt.ts`), then compare against the buyer's grades on a scored delivery |
 | Pair model (`vocabPairModel`) | A logistic curve on label similarity with three hand-set numbers | Have a person judge a few hundred look-alike pairs per thing; fit `PAIR_TAU` and `PAIR_ALPHA` to those. A trained model can replace it behind the same `PairModel` function |
 | `VOCAB_SIM` | 0.86, untested on your embedding model | Too low merges different places into one id (score drops); too high splits repeats (score rises). Check it against the six scored deliveries: the hours-kept share at rule 3 should land near the table in the Method page |
 | Quality thresholds | Sensible for 320x180 grey stills | Review the flagged list on real footage and adjust |

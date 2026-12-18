@@ -1,0 +1,41 @@
+{
+  "name": "score-calculator-api",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "worker": "tsx scripts/worker.ts",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "db:seed": "tsx scripts/seed.ts",
+    "mock:upload": "tsx scripts/mock-upload.ts",
+    "test": "vitest run tests/scoring.test.ts tests/pipeline.test.ts",
+    "test:api": "vitest run tests/api.test.ts",
+    "test:api:full": "bash scripts/test-api.sh",
+    "typecheck": "tsc --noEmit",
+    "sample:bucket": "tsx scripts/sample-bucket.ts",
+    "stub:models": "tsx scripts/stub-models.ts",
+    "regroup": "tsx scripts/regroup.ts",
+    "user:create": "tsx scripts/create-user.ts",
+    "start:all": "bash scripts/start.sh"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.1188.0",
+    "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "@hono/node-server": "^1.19.0",
+    "bcryptjs": "^3.0.3",
+    "hono": "^4.10.0",
+    "jose": "^6.2.18",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^26.6.7",
+    "@types/pg": "^8.23.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.1"
+  }
+}

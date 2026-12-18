@@ -1,19 +1,27 @@
-# Do-it-yourself setup: Postgres + the app (web server and worker) on one machine.
+# Self-hosted setup: Postgres, the API service (scores, pipeline, worker) and the web service (pages only).
 #   cp .env.example .env   then set AUTH_SECRET (and ADMIN_EMAIL / ADMIN_PASSWORD, or DEMO_USERS=1)
 #   docker compose up -d --build       → http://localhost:3000
+# Only the web port is published. The API is reachable from the web container, not from outside.
 services:
   db:
     image: postgres:16
     environment: { POSTGRES_USER: reports, POSTGRES_PASSWORD: reports, POSTGRES_DB: reports }
     volumes: [dbdata:/var/lib/postgresql/data]
     healthcheck: { test: [CMD-SHELL, pg_isready -U reports], interval: 5s, timeout: 5s, retries: 12 }
-  app:
-    build: .
+    restart: unless-stopped
+  api:
+    build: { context: ., dockerfile: server/Dockerfile }
     depends_on: { db: { condition: service_healthy } }
     env_file: .env
     environment:
       DATABASE_URL: postgres://reports:reports@db:5432/reports
       DEMO_DATA: ${DEMO_DATA:-1}
+      API_PORT: 4000
+    healthcheck: { test: [CMD-SHELL, "node -e \"fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""], interval: 10s, timeout: 5s, retries: 30 }
+    restart: unless-stopped
+  web:
+    build: { context: ., dockerfile: web/Dockerfile, args: { API_URL: http://api:4000 } }
+    depends_on: { api: { condition: service_healthy } }
     ports: ['${PORT:-3000}:3000']
     restart: unless-stopped
 volumes:

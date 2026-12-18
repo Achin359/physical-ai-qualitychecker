@@ -4,9 +4,27 @@ You are picking up a project mid-flight. This file is self-contained: it explain
 
 **Owner:** Achin Gupta, Director of Product at Awign. Awign collects egocentric (first-person, head-camera) video of manual work and delivers it to a buyer as robot-learning training data.
 **Name:** the product is called **Score Calculator** (it was "Dataset Reports" in the PRD and in the first version of this file).
-**State as of 10 Dec 2026:** a working rebuild exists (Next.js + Postgres) with a real pipeline adapter behind a switch. 44 unit tests and 17 API integration tests pass. The code is on GitHub at `Achin359/physical-ai-qualitychecker` (`main` = the first rebuild; branch `score-calculator-updates` = everything described as new below).
+**State as of 18 Dec 2026:** split into an API service (`server/`, Hono + Postgres: every formula, pipeline, worker) and a web service (`web/`, Next.js: pages only). Model versions (Formant v1, v2, hard-only, Ours) are stored and compared. 44 unit tests and 18 API tests pass. Branch `split-backend-frontend`. Read section 0 first; sections 4 to 6 describe the layout before the split (paths moved from `lib/` to `server/src/`). The code is on GitHub at `Achin359/physical-ai-qualitychecker` (`main` = the first rebuild; branch `score-calculator-updates` = everything described as new below).
 
 ---
+
+## 0. Latest: the split and model versions (18 Dec 2026)
+
+**Why.** The original Formant site ships every formula to the browser and computes there, so anyone with a login can copy the model. Here the browser only receives finished numbers.
+
+**Layout.** `server/` owns the database, sign-in, formulas, model versions, pipeline, worker and CSV exports (`server/src/views/*` builds what each page shows; `server/src/state.ts` caches one submission's numbers per view settings). `web/` is pages only; `/api/*` is proxied to `API_URL`. `shared/` holds formatting and response types, no formulas. `web/scripts/check-no-formulas.mjs` fails the build if a line coefficient or scoring function name reaches the browser bundle. The Method page shows the line and the ground-truth shares to admins only.
+
+**Model versions** (`model_versions` table, migration 003; active id in `settings.active_model`, style in `settings.style`):
+- Formant v1: a = −15.4309, b = 83.2992, 6 deliveries, fit ± 4.7, held out ± 6.0.
+- Formant v2 (**in use**): a = −3.2114, b = 54.9577, 7 deliveries (adds "Submission 21 and 22 Oct", scored 2026-10-27, 19.9 at share 0.4275), fit ± 9.3, held out ± 12.9. This is what the Formant site uses today.
+- Formant hard-only: a = −13.5158, b = 82.5057, 6 points, fit ± 5.0, held out ± 11.0. Scores only the hard-graded episodes; cannot be made active.
+- Ours v1 = copy of Formant v1. A new scored card (Method page, admin) fits Ours v(n+1) from the latest Ours; it becomes active only if an Ours version is already active.
+
+**Formant comparison (17 Dec).** Same constants, functions, picker weights and caps as ours; the only difference was the line (we had v1, they moved to v2). Their backend precomputes grouping, look-alike probabilities, batch cuts and line fit into JSON; the browser does the rest.
+
+**Running here.** `docker compose up -d --build` → db, api (port 4000, private), web (port 3000). `.env` has `DEMO_USERS=1` for testing (local only).
+
+**Next.** Run the owner's 100 h of footage through the real pipeline (Gemini for vision and embeddings, `PIPELINE_CONCURRENCY` ≈ 8 on the 8-vCPU VM) and report the score under every version. Optional: a Claude vision adapter for a second opinion on the descriptions.
 
 ## 1. What the product does
 
