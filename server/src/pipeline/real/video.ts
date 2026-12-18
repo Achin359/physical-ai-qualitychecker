@@ -51,8 +51,9 @@ export async function stills(input: string, p: Probe, n = Number(process.env.KEY
     const crop = leftEyeCrop(p), args: string[] = ['-v', 'error', '-nostdin', '-y'];
     // keyframe-only (default): take the keyframe at or before each time instead of decoding up to the exact frame.
     // Same picture of the scene for a fraction of the CPU on long-GOP 4K footage. STILLS_EXACT=1 for exact frames.
+    // Not `-skip_frame nokey`: with it ffmpeg drops the still whenever the seek does not land on a keyframe.
     const fast = process.env.STILLS_EXACT !== '1', threads = process.env.FFMPEG_THREADS || '2';
-    for (const t of times) args.push(...(fast ? ['-skip_frame', 'nokey', '-noaccurate_seek'] : []), '-threads', threads, '-ss', String(t), '-i', input);
+    for (const t of times) args.push(...(fast ? ['-noaccurate_seek'] : []), '-threads', threads, '-ss', String(t), '-i', input);
     times.forEach((_, i) => {
       args.push('-map', `${i}:v:0`, '-frames:v', '1', '-vf', `${crop}scale=${width}:-2`, '-q:v', '5', join(dir, `${i}.jpg`));
       args.push('-map', `${i}:v:0`, '-frames:v', '1', '-vf', `${crop}scale=${GRAY_W}:${GRAY_H},format=gray`, '-f', 'rawvideo', join(dir, `${i}.gray`));
