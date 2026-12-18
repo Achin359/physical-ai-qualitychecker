@@ -1,0 +1,42 @@
+# Hosted setup on Render: New > Blueprint > pick this repo. Creates a Postgres database, the API service (scores,
+# pipeline, worker; private, not reachable from the internet) and the web service (pages only; your link).
+# You are asked for ADMIN_EMAIL and ADMIN_PASSWORD; AUTH_SECRET is generated.
+# Private services are not on Render's free plan, so the API starts on `starter`; the web service and database start free
+# (the web service sleeps when idle; the free database is deleted after 30 days). For daily use: web `starter`, database `basic-256mb`.
+databases:
+  - name: score-calculator-db
+    plan: free
+services:
+  - type: pserv
+    name: score-calculator-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: score-calculator-db, property: connectionString }
+      - key: AUTH_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: API_PORT
+        value: "4000"
+      - key: DEMO_DATA
+        value: "1"
+      - key: SEED_EPISODES
+        value: "600"
+      - key: PIPELINE
+        value: mock
+  - type: web
+    name: score-calculator
+    runtime: docker
+    plan: free
+    dockerfilePath: ./web/Dockerfile
+    dockerContext: .
+    healthCheckPath: /login
+    envVars:
+      - key: API_URL   # passed to the Docker build as a build argument
+        fromService: { type: pserv, name: score-calculator-api, property: hostport }

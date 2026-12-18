@@ -5,7 +5,7 @@ There are three layers: automated unit tests on the formulas, automated API test
 ## 1. Unit tests: the formulas (seconds)
 
 ```bash
-npm test
+cd server && npm test
 ```
 
 25 tests in `tests/scoring.test.ts`. They pin every formula to the PRD:
@@ -22,7 +22,7 @@ npm test
 
 ```bash
 createdb reports_test            # once
-npm run test:api:full
+cd server && npm run test:api:full   # starts its own API on port 3100
 ```
 
 This resets and seeds `reports_test` (600 episodes), builds the app, starts it on port 3100, runs 15 tests in `tests/api.test.ts`, and stops the server. Set `TEST_DATABASE_URL` if your Postgres is elsewhere. It covers:
@@ -66,9 +66,12 @@ Every figure is reproducible from the downloaded CSVs:
 
 ## Useful commands
 
+In `server/` unless noted:
+
 ```bash
 npm run typecheck                 # TypeScript, no emit
 npm run db:seed                   # reset demo data (SEED_EPISODES=10000 for a bigger set)
 npm run mock:upload -- <bucket> <prefix> <videos>
 psql "$DATABASE_URL" -c "select * from events order by id desc limit 20"   # audit log
+(cd web && npx next build && npm run check:no-formulas)   # nothing secret in the browser bundle
 ```
